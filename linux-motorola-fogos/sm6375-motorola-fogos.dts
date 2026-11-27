@@ -13,6 +13,9 @@
 #include "sm6375.dtsi"
 #include "pm6125.dtsi"
 #include "pmr735a.dtsi"
+#define PM7250B_SID 2
+#define PM7250B_SID1 3
+#include "pm7250b.dtsi"
 
 / {
 	model = "Motorola Moto G34 5G";
@@ -147,6 +150,26 @@
 		regulator-max-microvolt = <3700000>;
 		regulator-always-on;
 		regulator-boot-on;
+	};
+
+	bat: battery-cell {
+		compatible = "simple-battery";
+		charge-full-design-microamp-hours = <5000000>;
+		voltage-min-design-microvolt = <3400000>;
+		voltage-max-design-microvolt = <4450000>;
+		ocv-capacity-celsius = <25>;
+		ocv-capacity-table-0 = <4450000 100>, <4350000 95>, <4250000 90>,
+				       <4150000 82>, <4050000 74>, <3950000 63>,
+				       <3870000 52>, <3810000 40>, <3770000 28>,
+				       <3720000 18>, <3670000 10>, <3580000 5>,
+				       <3400000 0>;
+	};
+
+	battery {
+		compatible = "adc-battery";
+		io-channels = <&pm7250b_adc ADC5_VBAT_SNS>;
+		io-channel-names = "voltage";
+		monitored-battery = <&bat>;
 	};
 };
 

@@ -2688,3 +2688,17 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   - Full OS (`r96` + `/dev/sde26` + `msm-firmware-loader` + `pd-mapper` + `rmtfs` + `tqftpserv`) boots `6080000.remoteproc` cleanly: `remote processor 6080000.remoteproc is now up` (`state = running`).
   - `qrtr-lookup` lists all modem QMI services natively on Node `0` (DMS, NAS, UIM, WDS, WMS, Voice, PDC, Loc, IPA control, ATH10k WLAN firmware service, etc.) plus `rmtfs` (`14`), `tqftpserv` (`4096`), `pd-mapper` (`64`) on Node `1`.
   - **ModemManager (`1.25.95`) Status**: Opens `qrtr://0` QMI port and matches `qcom-soc` plugin (`creating modem with plugin 'qcom-soc'`), then stops with `Failed to find a net port in the QMI modem` because `qcom_ipa` (`rmnet_ipa0`) is not yet defined in `sm6375.dtsi` (no `qcom,sm6375-ipa` compatible in mainline 6.12.16 `drivers/net/ipa/ipa_main.c`).
+
+## Build #98 (`r97`) & Build #99 (`r98`) — PM7250B ADC & Battery (`generic-adc-battery`) [VERIFIED]
+- **Hardware Identification**:
+  - Downstream `tmp/hp-dmesg.txt` confirmed Moto G34 5G (`fogos`) uses **PM7250B** (`qcom,pm7250b@2` on SPMI SID `2`/`3`) with SMB5 charger (`qcom,qpnp-smb5`) and PMIC5 QG fuel gauge (`qpnp-qg`, 5000 mAh cell `QF50-ATL-SB18D96854-5000mah`).
+  - Mainline 6.12.16 already includes `pm7250b.dtsi` (`pm7250b_adc` `qcom,spmi-adc5`, `pm7250b_temp`, `pm7250b_gpios`, `pm7250b_typec`, `pm7250b_vbus`), though `qpnp-smb5` and `qpnp-qg` do not yet have upstream mainline drivers.
+- **Changes (`r97` -> `r98`)**:
+  - Included `pm7250b.dtsi` with `#define PM7250B_SID 2` and `#define PM7250B_SID1 3` in `linux-motorola-fogos/sm6375-motorola-fogos.dts`.
+  - Enabled `CONFIG_GENERIC_ADC_BATTERY=y` in `linux-motorola-fogos/config-motorola-fogos.aarch64`.
+  - Added `bat: battery-cell` (`simple-battery`, 5000 mAh, 3.4V–4.45V, OCV capacity table) and `battery` (`adc-battery` reading `<&pm7250b_adc ADC5_VBAT_SNS>`) in `sm6375-motorola-fogos.dts`.
+  - Added `0011-power-supply-generic-adc-battery-uv-and-capacity.patch` to fix 32-bit integer overflow in `generic-adc-battery.c` (when `qcom-spmi-adc5` already reports uV, `3829476 * 1000` overflowed to `-459458296`) and expose `POWER_SUPPLY_PROP_CAPACITY` via `power_supply_batinfo_ocv2cap()`.
+- **Verification (`r98`) [Verified]**:
+  - SPMI devices `0-02` and `0-03` (`PM7250B`) registered; `iio:device1` (`1c40000.spmi:pmic@2:adc@3100`) reports `vbat_sns` (`3.829 V`–`3.843 V`), `usb_in_v_div_16` (`4.969 V`), `usb_in_i_uv` (`99.7 mA`), `chg_temp` (`40.58 °C`).
+  - `/sys/class/power_supply/battery/uevent`: `POWER_SUPPLY_STATUS=Charging`, `POWER_SUPPLY_VOLTAGE_NOW=3843099`, `POWER_SUPPLY_CAPACITY=46`, `POWER_SUPPLY_CHARGE_FULL_DESIGN=5000000`.
+  - `upower -d`: `DisplayDevice` shows `state: charging`, `energy-full-design: 22.25 Wh`, `percentage: 40%`, `icon-name: 'battery-good-charging-symbolic'`.

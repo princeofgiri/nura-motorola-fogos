@@ -2673,3 +2673,18 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
     - `loaded qcom/a630_sqe.fw from new location`
     - `loaded qcom/a615_zap.mdt from new location`
     - `tinydm` (`started`), `kwin_wayland`, `plasmashell`, and `plasma-keyboard` all running on mainline Linux 6.12.16 (`r94`).
+
+## Build #97 (`r96`) — Mainline Modem Remoteproc (`remoteproc_mss`) & QRTR Bring-Up [VERIFIED]
+- **Kernel / DTS Changes (`r96`)**:
+  - Enabled `&remoteproc_mss` (`compatible = "qcom,sm6375-mpss-pas"`, `firmware-name = "modem.mbn"; status = "okay";`) in `linux-motorola-fogos/sm6375-motorola-fogos.dts`.
+  - Flashed `boot-r96.img` to `boot_b`.
+- **Userspace QRTR & EFS Services**:
+  - Installed `qrtr`, `rmtfs`, `rmtfs-udev`, `pd-mapper`, `pd-mapper-openrc` on `/dev/sde26`.
+  - Removed downstream `libqrtr-fix.so` (`LD_PRELOAD`) and `/tmp/fake_remoteproc` workarounds from `/etc/conf.d/{pd-mapper,tqftpserv,rmtfs}` and configured `rmtfs -r -P -s`.
+  - Fixed `/dev/sde26` ext4 directory corruption (`e2fsck -fy /dev/sde26`) that had stalled OpenRC before `sshd`.
+  - Added `/etc/local.d/10-modem-rproc.start` to load `qrtr`, `qrtr_smd`, `qcom_q6v5_pas` and start `remoteproc0`.
+- **Diagnostics & Results**:
+  - Minimal RAM-shell test (`boot-r96-ram.img`) failed with `hwkm_initialize.c:330:Assertion status == HWKM_SUCCESS failed` because full OS `udev` / `msm-firmware-loader` environment was absent.
+  - Full OS (`r96` + `/dev/sde26` + `msm-firmware-loader` + `pd-mapper` + `rmtfs` + `tqftpserv`) boots `6080000.remoteproc` cleanly: `remote processor 6080000.remoteproc is now up` (`state = running`).
+  - `qrtr-lookup` lists all modem QMI services natively on Node `0` (DMS, NAS, UIM, WDS, WMS, Voice, PDC, Loc, IPA control, ATH10k WLAN firmware service, etc.) plus `rmtfs` (`14`), `tqftpserv` (`4096`), `pd-mapper` (`64`) on Node `1`.
+  - **ModemManager (`1.25.95`) Status**: Opens `qrtr://0` QMI port and matches `qcom-soc` plugin (`creating modem with plugin 'qcom-soc'`), then stops with `Failed to find a net port in the QMI modem` because `qcom_ipa` (`rmnet_ipa0`) is not yet defined in `sm6375.dtsi` (no `qcom,sm6375-ipa` compatible in mainline 6.12.16 `drivers/net/ipa/ipa_main.c`).

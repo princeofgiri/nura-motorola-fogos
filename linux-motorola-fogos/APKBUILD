@@ -2,7 +2,7 @@
 maintainer="Fogos Porter <fogos@example.com>"
 pkgname=linux-motorola-fogos
 pkgver=6.12.16
-pkgrel=95
+pkgrel=96
 pkgdesc="Motorola Moto G34 5G (fogos) mainline LTS kernel"
 arch="aarch64"
 _carch="arm64"

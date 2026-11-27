@@ -881,3 +881,8 @@
 		ilitek,supported_gesture_type = <0x06>;
 	};
 };
+
+&remoteproc_mss {
+	firmware-name = "modem.mbn";
+	status = "okay";
+};

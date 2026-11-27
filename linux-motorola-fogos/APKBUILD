@@ -1,17 +1,13 @@
-# Reference: <https://postmarketos.org/vendorkernel>
-# Kernel config based on: arch/arm64/configs/vendor/holi-qgki_defconfig
-#   + vendor/ext_config/lineage_moto-holi.config
-#   + vendor/ext_config/moto-holi-fogos.config
-#   (see config-motorola-fogos.aarch64 in this directory)
+# Reference: <https://postmarketos.org/kernelpkg>
 maintainer="Fogos Porter <fogos@example.com>"
 pkgname=linux-motorola-fogos
-pkgver=5.4.302
-pkgrel=12
-pkgdesc="Motorola Moto G34 5G (fogos) downstream kernel"
+pkgver=6.12.16
+pkgrel=95
+pkgdesc="Motorola Moto G34 5G (fogos) mainline LTS kernel"
 arch="aarch64"
 _carch="arm64"
 _flavor="motorola-fogos"
-url="https://github.com/LineageOS/android_kernel_motorola_sm6375"
+url="https://kernel.org"
 license="GPL-2.0-only"
 options="!strip !check !tracedeps pmb:cross-native"
 makedepends="
@@ -40,128 +36,81 @@ export CC="clang"
 export HOSTCC="clang"
 export LLVM="1"
 
-_repository="android_kernel_motorola_sm6375"
-_commit="c63a2b5a1b970f8b9a231ea6a536a14bad15eab2"
 _config="config-$_flavor.$arch"
 source="
-	$pkgname-$_commit.tar.gz::https://github.com/LineageOS/$_repository/archive/$_commit.tar.gz
+	https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-$pkgver.tar.xz
 	$_config
-	0001-techpack-camera-use-make-builtins-for-include-dirs.patch
-	0002-ilitek-charger-notifier-unregister.patch
-	0003-dataipa-wan-downlink-exception-fallback.patch
+	sm6375-motorola-fogos.dts
+	panel-mot-txd-ili9883c.c
+	0002-drm-panel-add-txd-ili9883c-dsi-panel.patch
+	0003-input-touchscreen-add-ilitek-v3-mmi.patch
+	0005-pinctrl-qcom-optional-wakeup-parent.patch
+	0006-drm-msm-dsi-7nm-sm6375-add-set-continuous-clock.patch
+	0007-drm-msm-dsi-do-not-force-te-or-block-dma-in-video-mode.patch
+	0008-drm-msm-dpu-fix-ctl-reset-timeout-and-vsync-unreg.patch
+	0009-drm-msm-aspace-start-above-1mb.patch
+	ilitek_v3_mmi.tar.gz
 "
 
-builddir="$srcdir/$_repository-$_commit"
-_outdir="out"
+builddir="$srcdir/linux-$pkgver"
 
 prepare() {
 	default_prepare
-	# Create the merged fogos DT source (base + overlay chain) directly:
-	# BusyBox patch, used by abuild in the chroot, cannot create new
-	# files, so this is not carried as a patch. The overlay chain uses
-	# plain &label { } extension style (no fragment@/__overlay__), so it
-	# compiles cleanly into one blob. The thin EVT/DVT wrappers are
-	# skipped (they only carry qcom,msm-id/qcom,board-id for bootloader
-	# overlay matching); EVT and DVT1 differ in nothing else.
-	cat > "$builddir"/arch/arm64/boot/dts/vendor/qcom/blair-moto-fogos-pmos.dts <<-EOF
-	// SPDX-License-Identifier: GPL-2.0-only
-	/* Merged device tree for postmarketOS/Nura on Motorola fogos. */
-	/dts-v1/;
+	# Copy Motorola fogos device tree directly into the qcom dts directory:
+	cp "$srcdir/sm6375-motorola-fogos.dts" "$builddir/arch/$_carch/boot/dts/qcom/"
 
-	#include "blair-moto-fogos-base.dts"
-	/* Drop the base's empty battery-data placeholder: the overlay chain
-	 * defines its own populated qcom,battery-data (under /soc) with the
-	 * same label, and dtc rejects the duplicate. */
-	/ { /delete-node/ qcom,battery-data; };
+	# Copy panel driver directly into drm panel directory:
+	cp "$srcdir/panel-mot-txd-ili9883c.c" "$builddir/drivers/gpu/drm/panel/"
 
-	#include "blair-pm6125-fogos-common-overlay.dtsi"
+	# Copy touch driver directly into touchscreen directory:
+	cp -r "$srcdir/ilitek_v3_mmi" "$builddir/drivers/input/touchscreen/"
 
-	/* Touch power: the ilitek driver manages vdd+vcc supplies (both 1.8V)
-	 * and leaves the chip unpowered without them; stock trees carry no
-	 * supply links (the rail stays up via side effects there). Bind both
-	 * to L9A (pm6125_l9, 1.8V, defined in this same overlay chain).
-	 * chipone_tddi manages no regulators itself, so its node is untouched. */
-	&qupv3_se0_spi {
-		ilitek@1 {
-			vdd-supply = <&L9A>;
-			vcc-supply = <&L9A>;
-		};
-	};
+	# Register sm6375-motorola-fogos.dtb in the Makefile
+	sed -i '/sm6375-sony-xperia-murray-pdx225.dtb/a dtb-$(CONFIG_ARCH_QCOM) += sm6375-motorola-fogos.dtb' \
+		"$builddir/arch/$_carch/boot/dts/qcom/Makefile"
 
-	/* EXPERIMENT r9: modem boot trigger. subsys-pil-tz only registers;
-	 * nothing in-kernel calls subsystem_get("modem") except adsp-loader
-	 * when qcom,proc-img-to-load="modem" (ours says adsp2). Here we use
-	 * the pon-depends-on mechanism instead: __subsystem_get() boots
-	 * desc->pon_depends_on first (msm_subsystem_restart.c:824), and the
-	 * property is parsed from the subsys DT node. So booting ADSP via
-	 * `echo 1 > /sys/kernel/boot_adsp/boot` will PIL modem first.
-	 * Reversible: drop this block if modem misbehaves. */
-	&pil_lpass {
-		qcom,pon-depends-on = "modem";
-	};
-
-	/* pstore ramoops rebalance (same total 0xBF800: console 256K->512K
-	 * for Weston atomic-hang traces; pmsg/record shrunk accordingly).
-	 * Regions below (WDOG_CPUCTX/TZLOG/MMI) untouched. */
-	&reserved_memory {
-		ramoops_mem {
-			console-size = <0x80000>;
-			pmsg-size = <0x20000>;
-			record-size = <0x1f800>;
-		};
-	};
-	EOF
-	# Register it for CONFIG_FOGOS_DTB (sed instead of a patch hunk;
-	# keeps the change next to the file it generates).
-	sed -i 's|^blair-fogos-dvt1-overlay.dtbo-base := blair-moto-fogos-base.dtb$|&\
-dtb-$(CONFIG_FOGOS_DTB) += blair-moto-fogos-pmos.dtb|' \
-		"$builddir"/arch/arm64/boot/dts/vendor/qcom/Makefile
-	grep -q '^dtb-$(CONFIG_FOGOS_DTB) += blair-moto-fogos-pmos.dtb$' \
-		"$builddir"/arch/arm64/boot/dts/vendor/qcom/Makefile || \
-		{ echo "ERROR: merged DTB registration failed"; exit 1; }
-	test -f "$builddir"/arch/arm64/boot/dts/vendor/qcom/blair-moto-fogos-pmos.dts || \
-		{ echo "ERROR: merged DTS creation failed"; exit 1; }
-	REPLACE_GCCH=0 . downstreamkernel_prepare
+	cp "$srcdir/$_config" "$builddir"/.config
 }
 
 build() {
 	unset LDFLAGS
-	make O="$_outdir" ARCH="$_carch" CC="${CC:-gcc}" \
-		KBUILD_BUILD_VERSION="$((pkgrel + 1 ))-postmarketOS"
-	# Explicitly build device trees: blair-moto-fogos-base.dtb is only a
-	# side effect of the FOGOS dtbo overlay build (referenced via
-	# "<overlay>.dtbo-base :=") and is not in dtb-y, so make sure the
-	# dtbs (and hence the base dtb) actually get compiled.
-	make O="$_outdir" ARCH="$_carch" CC="${CC:-gcc}" dtbs
+	make ARCH="$_carch" LLVM=1 HOSTLDFLAGS="-fuse-ld=lld" \
+		KBUILD_BUILD_VERSION="$((pkgrel + 1))-postmarketOS"
 }
 
 package() {
-	downstreamkernel_package "$builddir" "$pkgdir" "$_carch" \
-		"$_flavor" "$_outdir"
-
-	make dtbs_install O="$_outdir" ARCH="$_carch" \
+	mkdir -p "$pkgdir"/boot
+	make dtbs_install modules_install \
+		ARCH="$_carch" \
+		LLVM=1 \
+		INSTALL_PATH="$pkgdir"/boot/ \
+		INSTALL_MOD_PATH="$pkgdir"/usr \
+		INSTALL_MOD_STRIP=1 \
 		INSTALL_DTBS_PATH="$pkgdir"/boot/dtbs
 
-	# Install the merged fogos DTB (base + overlay chain, generated in
-	# prepare()). This must match deviceinfo_dtb
-	# ("vendor/qcom/blair-moto-fogos-pmos") in device-motorola-fogos. (dtbs_install already covers it since it
-	# is in dtb-y; installed explicitly as a guarantee.)
-	install -Dm644 "$builddir"/"$_outdir"/arch/"$_carch"/boot/dts/vendor/qcom/blair-moto-fogos-pmos.dtb \
-		"$pkgdir"/boot/dtbs/vendor/qcom/blair-moto-fogos-pmos.dtb
+	if [ -f "$builddir/arch/$_carch/boot/Image.gz" ]; then
+		install -Dm644 "$builddir/arch/$_carch/boot/Image.gz" "$pkgdir/boot/vmlinuz"
+	else
+		install -Dm644 "$builddir/arch/$_carch/boot/Image" "$pkgdir/boot/vmlinuz"
+	fi
 
-	# Vendor DLKM modules (wlan, camera, audio, touchscreen, ...): without
-	# these the corresponding hardware stays dead.
-	make modules_install O="$_outdir" ARCH="$_carch" \
-		INSTALL_MOD_PATH="$pkgdir"/usr \
-		INSTALL_MOD_STRIP=1
+	install -Dm644 "$builddir/arch/$_carch/boot/dts/qcom/sm6375-motorola-fogos.dtb" \
+		"$pkgdir/boot/dtbs/qcom/sm6375-motorola-fogos.dtb"
 
-	rm -f "$pkgdir"/usr/lib/modules/*/build "$pkgdir"/usr/lib/modules/*/source
+	install -Dm644 "$builddir"/include/config/kernel.release \
+		"$pkgdir"/usr/share/kernel/"$_flavor"/kernel.release
 }
-
 sha512sums="
-cc12206719afa04a35782061343de705109a8d28257eda08e92f9a8b2ae5f5b55dbcd745e33b42446157bfb9f3db263761c2adb7fb5ccee632403f004c324d07  linux-motorola-fogos-c63a2b5a1b970f8b9a231ea6a536a14bad15eab2.tar.gz
-b5129024b729783c63f2d8be431e57ef57f770709a1e3c8295166bd2739d06942dc56651d731e69200dc11fabdd7a330ff459cb5177b196b1266faa8dd02cf6a  config-motorola-fogos.aarch64
-6363ac672d2e37d62f98facc336cfc43260b5d8ceb37be5ee20e0e0cd3630c068b39d645490a4169af389abda35176c966cf77e390cd9403003ca2f8120ffcfa  0001-techpack-camera-use-make-builtins-for-include-dirs.patch
-a4ce247e7c3e204e6ff97d860449cda0aa6c00cc2129a990ce74e908cc8ee20bc0236e06daf16ce66e7a20ec66744f1ed01c9d3a318cc0122372292ade3794f2  0002-ilitek-charger-notifier-unregister.patch
-748760e13849e8619dc825ef76fb1464958d8307d48b5472c0d4bd2185d04f8ba4fae5933f0f1566662a4efaf60cf1a648e903d81f3fe916036a400bd6952e3a  0003-dataipa-wan-downlink-exception-fallback.patch
+744b985df4c63e27e01febec41fd8dc24f1dfdaa45f12f3b044f45d457718ff3c31bf43abc8b6513d486dfea6390ad5ba342b8f8a53030dd30a90018b782b917  linux-6.12.16.tar.xz
+86d69b9ceed44f44d2f16ec0b03b5e46039349d0436605e597a0e9d2a233babb467083dc07df566ebc60ca9fb19db447ddda1b3c5054bbe9cb1eafc994c3a0ec  config-motorola-fogos.aarch64
+f72053c7a4a6baccf7949805ed7e2f1280e2023895a2befd81435baa4725679e02b9eb9c17aa97c2083d37a15838f803140be4ac92d8b871ced6ecd763430f6a  sm6375-motorola-fogos.dts
+2b442575180a5005c6355d0ad4029d363b6223755d4c365b5bfd9e7806c3b89b8f0933091687e6c57bbb0e312bdf687f58b3db6a8d67d3f8c74ff7512b82697f  panel-mot-txd-ili9883c.c
+b3aec6ea47c5d8b4818040a83215c3b9a8c2a5567052d027febd94ff97812cb33759a8a5ac21714229b12c23e84b933f339aedc86bbc89521c0eecdc8579e8b1  0002-drm-panel-add-txd-ili9883c-dsi-panel.patch
+a80625b51a03234b45a8c347eff34e784345dbb816af0a9f5b1c9392963b24652a0a9901d259c31b27164bc9ee64937a0551b7c1a0c418edc2f64fdf80973732  0003-input-touchscreen-add-ilitek-v3-mmi.patch
+0a81c1ce32cac95f20479519004113cb53e2df6c3035d28140252ba9e3c67204851009bfd49be9ac8b0c340eb5fcc64d25badfd073fca73bb2cc1610c48e40e1  0005-pinctrl-qcom-optional-wakeup-parent.patch
+b9ae260038a065b192e1fb4a0f63902db8035a4406d07a994612081e023f22e8ae59b18fcd14b83459f03a6adf3cec94a5b93ee82feeb99fab0baab64c357879  0006-drm-msm-dsi-7nm-sm6375-add-set-continuous-clock.patch
+08096d6db5df240c82e79d9ac3783473868878329a37329d4c4e26ecae91569c1d88cc629a462c97288681b249dbf14c25b7f2b7c2b0abc85300a336d28aa23b  0007-drm-msm-dsi-do-not-force-te-or-block-dma-in-video-mode.patch
+bb6a34323b95ff0a1e45dd2f05ecfb2d31071a86297a8d6c775e7f751db53e6cc7987ff55bd4c30ca4f33f3000edde4fba9bded524af5bf3e79f508ed7e9a64f  0008-drm-msm-dpu-fix-ctl-reset-timeout-and-vsync-unreg.patch
+8b3ada87521bac5872bebf5ac53605b1f888dcae2ed79c8c874558ae008416108676508b63dbb31c9c66f1f2a0ad8b151ba1c3d97643abee0d16e4a08303581e  0009-drm-msm-aspace-start-above-1mb.patch
+37b50e5b18ec39f5835b2adbb8ac96d86a1e9b6d3b2d8c6bb35ea1f0d368e25bafcf1ff530ac67dd030d3d6efc455707f041e669eac6d81a9e676b9280416e18  ilitek_v3_mmi.tar.gz
 "

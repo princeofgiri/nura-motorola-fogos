@@ -1,89 +1,132 @@
 # HANDOVER — Porting Nura OS → Motorola Moto G34 5G (fogos)
 
-Dokumen ini agar model/AI lain bisa langsung lanjut tanpa baca ulang semua log.
-Ditulis 15 Okt 2026. Detail harian ada di `PROGRES.md` (bagian Indonesia).
+Dokumen acuan utama agar model/AI maupun pengembang lain dapat langsung melanjutkan tanpa harus membaca ulang seluruh log.
+Terakhir diperbarui: **28 Oktober 2026**.
 
-## 1. TL;DR
+---
 
-- Target: Nura OS (= postmarketOS, tooling identik `pmbootstrap` + `pmaports`) di **Moto G34 5G (fogos, XT2363-9, SM6375 Snapdragon 695)**, kernel downstream 5.4 LineageOS.
-- Status: **boot permanen + display + Plasma Mobile GUI + touch 10-point multitouch OK ✔** (terverifikasi di HP).
-- Kernel aktif: **5.4.302-r10 (`#11-postmarketOS`)** terpasang dan boot sempurna di slot `_b` (`qbootctl -m` aktif).
-- GUI Plasma Mobile 6.7.5 berjalan di KWin Wayland menggunakan mode **Atomic KMS** (KWIN_DRM_DEVICES=/dev/dri/card0, tanpa KWIN_DRM_NO_AMS).
-- Touchscreen ILITEK_TDDI aktif via `/lib/firmware/ILITEK_FW` + eudev-libs + udev 0666 + libinput quirk. Lockscreen & wizard teruji responsif.
-- Display disetel ke 60Hz (`720x1600@60Hz`, scale 2.0) di `kwinoutputconfig.json`.
-- Flashing rootfs via `tools/flash_rootfs.py` langsung ke block device `/dev/sde26` (userdata) dan `/dev/sdf18` (boot_b).
+## 1. TL;DR & Status Terkini
 
-## 2. Perangkat, mesin, akses
+- **Target Device**: Motorola Moto G34 5G (`fogos`, XT2363-9, SoC Qualcomm Snapdragon 695 / SM6375 / Blair).
+- **Arsitektur Aktif (Jalur Utama)**: **Clean Slate Mainline Linux 6.12.16 LTS** (`linux-motorola-fogos` r30, build `#31-postmarketOS`).
+- **Status Mainline**:
+  - **Fase 0 s/d Fase 4: SELESAI 100% / SUKSES BESAR PADA HARDWARE RIIL**.
+  - **Fase 5: Native Display DSI / DRM KMS Bring-Up (`panel-mot-txd-ili9883c.c` + `msm_drm`)** — **SEDANG BERJALAN**.
+- **Hardware Terverifikasi di Mainline 6.12**:
+  - **Booting**: Boot stabil ke RAM via `fastboot boot` dan partisi fisik `/dev/sde26` (`pmOS_root`). Uptime bersih tanpa watchdog bite atau kernel panic.
+  - **Storage**: Micron UFS 2.2 (`/dev/sda` s/d `/dev/sdf`) terdeteksi penuh via `sc7280-qmp-ufs-phy` dengan timing 1.000 ms SerDes downstream.
+  - **Power & Input Buttons**:
+    - Power Key: `/dev/input/event0` (`pm8941_pwrkey`, IRQ 22 Edge)
+    - Volume Down: `/dev/input/event1` (`pm8941_resin`, IRQ 23 Edge)
+    - Volume Up: `/dev/input/event2` (`gpio-keys` pada PMR735A GPIO 1, IRQ 102 Edge)
+  - **Touchscreen (10-point Multi-touch)**:
+    - `/dev/input/event3` (`ILITEK_TDDI` pada SPI0 CS1, IRQ 103 `msmgpio 22 Edge ilitek`).
+    - Teruji riil: 286 event koordinat multitouch (`ABS_MT_POSITION_X`/`Y`), 884 interupsi fisik, load average CPU 0.00 (tanpa hardirq storm).
+  - **Jaringan & Shell Remote**: USB Gadget CDC-Ethernet (`172.16.42.1`), Telnet port 23 (initramfs live shell) & SSH port 22 (rootfs fisik).
 
-- HP: `ZP22228PHC`, slot aktif `_b` (pernah flip ke `_a`; cek selalu via `fastboot getvar current-slot`), panel TXD/ILI9883C 720x1600, touch ilitek (dual-source chipone/ilitek, unit ini ilitek).
-- Laptop ini (`/home/princeofgiri`): `~/pmbootstrap/pmbootstrap.py` v3.12.0, `~/.config/pmbootstrap_v3.cfg` (device motorola-fogos, edge, console, openrc — lihat jebakan §6.5).
-- HP di USB-networking `172.16.42.1`, user `symbiot`, password `147147`.
-- **JANGAN pakai `nc`** (tidak ada). Pola akses:
-  - Shell cepat: `~/nura-fogos/scripts/ssh-hp.sh "<cmd>"` (SSH + askpass, sudah dipindah dari `/tmp` ke repo agar tahan reboot; `/tmp/ask.sh` lawas jangan dipakai lagi).
-  - Root di HP: `echo 147147 | sudo -S <cmd>` (stdin pipe, bukan `-S` interaktif).
-  - Debug shell initramfs: TCP 172.16.42.1:23 via `python3` + `socket` (lihat `PROGRES.md` §9 / `tmp/pullblk.py` polanya).
-  - `fastboot devices` kosong = HP sudah boot normal (bukan masalah).
+---
 
-## 3. Layout repo (jangan tertukar!)
+## 2. Aturan Operasional & Keamanan Kritis (JANGAN DILANGGAR)
 
-- `~/nura-fogos/` = workdir kanonis: `device-motorola-fogos/`, `linux-motorola-fogos/` (APKBUILD pkgrel=10, config, `0001-*.patch`, `0002-*.patch`), `firmware-motorola-fogos/`, `local-weston/`, `tmp/` (tools + artefak), `pmaports/` (checkout upstream + overlay `device/downstream/*fogos*`), `remote-setup.sh`, `PROGRES.md`, `scripts/ssh-hp.sh`, `scripts/ask.sh`.
-- `~/nura-motorola-fogos/` = repo GitHub (`origin git@github.com:princeofgiri/nura-motorola-fogos.git`, branch `main`, **sudah push sinkron**): aport + README + LICENSE MIT + PROGRES.md + tools + `scripts/remote-setup.sh` (repo-relative) + `local-weston/`.
-- `pmbootstrap` build dari `pmaports/device/downstream/*fogos*` — **sinkronkan kanonis → sana sebelum build** (`cp`), lalu `checksum` bila source berubah.
-- APK hasil: `~/.local/var/pmbootstrap/packages/edge/aarch64/` (`linux-motorola-fogos-5.4.302-r{0,1,5,6,7,8,9,10}.apk`, weston r1/r2, firmware, device).
+1. **JANGAN PERNAH REBOOT DENGAN `sudo reboot bootloader` DARI USERSPACE**:
+   - Menjalankan reboot bootloader dari Linux userspace memicu flag ABL boot reason yang membuat ABL melakukan fallback ke kernel downstream / slot berlawanan atau loop.
+   - **Prosedur Reboot Aman**: Reboot ke bootloader WAJIB dilakukan melalui kombinasi tombol fisik: **Tahan Power + Volume Down** secara bersamaan hingga masuk layar hijau Fastboot.
+2. **VERIFIKASI `uname -r` SECARA EMPIRIS SETIAP KALI BOOT**:
+   - Pastikan selalu memeriksa `uname -a` atau file banner segera setelah perangkat terhubung untuk memastikan kernel yang berjalan adalah Mainline 6.12 (`Linux (none) 6.12.16 #31-postmarketOS`), bukan fallback ke downstream 5.4.
+3. **REGISTER WATCHDOG QUALCOMM WRITE-ONLY**:
+   - Dilarang menambahkan instruksi `readl()` pada register `WDT_BARK_TIME` (0x10) atau `WDT_BITE_TIME` (0x14) di `drivers/watchdog/qcom-wdt.c`. Register ini write-only pada hardware KPSS; pembacaannya memicu *Synchronous External Abort (SEA)* dan instant reboot.
+4. **ZONA DIREKTORI KERJA**:
+   - Pekerjaan harus selalu berada dalam lingkup `/home/princeofgiri/nura-fogos`. Jangan menulis file di luar zona kerja ini tanpa konfirmasi.
 
-## 4. Yang sudah beres (dengan bukti)
+---
 
-- **M1 boot**: `fastboot boot` diterima ABL; USB-net + debug shell OK.
-- **M2 display**: `card0`, `card0-DSI-1 connected`, `panel0-backlight`, `/dev/fb0`, tes noise tampil.
-- **M3 konsol**: `Console: switching to colour frame buffer device`, vtcon fb `bind=1`, teks + `Welcome to Nura!` + login TERLIHAT di layar. `CONFIG_VT/VT_CONSOLE/FB/FBCON/DRM_FBDEV_EMULATION` dinyalakan (Lineage mematikan).
-- **Touch SEMPURNA**: ilitek butuh `vdd/vcc-supply = <&L9A>` (r7, DT merge) DAN urutan `modprobe chipone` → sleep 5 → `modprobe ilitek` (chipone menolak via panel-check tapi "menyentuh bus"); autoload via `/etc/local.d/touchscreen.start`; `event2`/`input2 ILITEK_TDDI`; area aktif X 130..2731, Y 153..6235; `evtest` + `tools/touchdraw.py` akurat (di `/usr/local/bin` di HP juga).
-- **Flash permanen**: `vbmeta_b` (avbtool `--flags 2`, manual — avbtool tak ada di chroot), `dtbo_b` kosong 24M, `boot_b`, rootfs openrc di userdata `/dev/sde26` ext4 `pmOS_root` 226G. `fastboot flash userdata` DITOLAK ABL → jalur: `fastboot boot` initramfs → `setup_usb_storage_configfs /dev/sde26` → mkfs + `tune2fs -U <pmos_root_uuid DARI cmdline install terakhir!>` + extract tarball + buat `dev proc sys tmp mnt dev/pts dev/shm` + komentari `/boot` di fstab. Backup stock slot-B di `tmp/stock-backup/` (md5 cocok); slot A dibiarkan Android. Stock zip 4GB korup — jangan andalkan.
-- **Firmware 2-r0**: 7 blob TheMuppets terpin (`d11da22` + `450f268`).
-- **Weston lokal**: aport `local-weston/` + 2 patch (`tolerate-duplicate-formats`, `...-modifiers`) — build OK, terdeploy r2; assert lewat, DSI-1 720x1600@120/90/60 terinisiasi, desktop-shell+keyboard+terminal jalan.
-- **Splash 720x1600 1:1 tampil** via `tools/fbshow.py` (pitch via `FBIOGET_FSCREENINFO` = **2944** bukan 2880; byte order B,G,R,0). Plymounth tema `pmos-spin` terpasang.
-- **Audio**: kartu `holi-9370_fs1815-snd-card` pernah terdaftar manual (`aplay -l` tampil), ADSP boot via `/sys/kernel/boot_adsp/boot`, ACDB disalin ke target/, autostart audio+rmtfs di `/etc/local.d/`.
-- **WiFi/BT inventaris**: `wlan.ko` memuat `QCA6750 + hif_snoc + __icnss_register_driver`; FW `wlanmdsp.mbn` + `bdwlan.*` hadir; `icnss2` bound; `/dev/wlan` ada tapi `echo ON` macet di `hdd_driver_load` (dugaan ikut power modem). BT: `ttyHS0`, `bt_wcn3990→bt_power`, `BT_HCIUART_QCA=y`, FW `apbtfw*.tlv` ada.
-- **Modem**: `modem.mbn/.mdt` + `ipa_fws.*` tersaji; MSS bound `subsys-pil-tz`; `rmtfs -r -P` jalan (butuh r8 `CONFIG_QCOM_RMTFS_MEM`; tanpa `-s` karena remoteproc-sysfs tak ada); qrtr/tqftpserv/soc-qcom-modem terpasang.
+## 3. Breakthrough & Penemuan Teknis Kunci (Fase 0 – Fase 4)
 
-## 5. Keputusan teknis yang mengikat
+### A. Pelanggaran Keamanan TrustZone (XPU) pada Reserved GPIOs
+- **Masalah**: Kernel r25 s/d r29 mengalami instant reboot / crash di detik 0.00 saat inisialisasi pinctrl.
+- **Penyebab**: Pada Qualcomm SM6375 / Blair, GPIO **13, 14, 15, 16, 45, 46, 56, 57** dimiliki secara eksklusif oleh Qualcomm TrustZone (Secure World / XPU). Upaya membaca/menulis arah pin atau status interupsi pada pin-pin ini dari kernel Linux non-secure memicu **Asynchronous External Abort / SError interrupt** yang langsung mengeksekusi watchdog reset di XBL.
+- **Solusi Permanen (diterapkan pada r30)**:
+  - Di `drivers/pinctrl/qcom/pinctrl-sm6375.c`: Deklarasi eksplisit `sm6375_reserved_gpios[] = { 13, 14, 15, 16, 45, 46, 56, 57, -1 };` yang diteruskan ke `.reserved_gpios` pada struktur `msm_pinctrl_soc_data`.
+  - Di `drivers/pinctrl/qcom/pinctrl-msm.c`: Fungsi `msm_gpio_is_reserved(pctrl, gpio)` memfilter pin-pin aman sehingga iterasi pre-masking dan stray interrupt checking mengabaikan pin reserved.
+  - Di DTS: Deklarasi `gpio-reserved-ranges = <13 4>, <45 2>, <56 2>;`.
 
-1. Boot header v3 → **v2**; `earlycon` wajib di cmdline (kalau tidak ABL reboot).
-2. DTB merge saat compile → `blair-moto-fogos-pmos.dtb` (`prepare()` heredoc + sed Makefile); hapus node `qcom,battery-data` placeholder dulu (label ganda); EVT vs DVT1 identik kecuali board-id; r7 tambah supply ilitek; **r9 tambah `qcom,pon-depends-on = "modem"` di `pil_lpass`** (eksperimen trigger modem — mekanisme `__subsystem_get()` boot dependensi dulu).
-3. BusyBox chroot: `dirname` 1 argumen; `patch` tak bisa bikin file baru + sensitif hunk konteks kosong → patch SELALU generate via `git diff` dari tree teredit + verifikasi `patch --dry-run` di salinan bersih SEBELUM commit (pelajaran mahal di 0002).
-4. Kernel clang/LLVM, `modules_install` + strip (`/usr/lib/modules`), `dtbs_install` + install DTB merge eksplisit, `KBUILD_BUILD_VERSION="$((pkgrel+1))-postmarketOS"` (uname `-v #N` = pkgrel+1: r8 → `#9`).
-5. `service_manager = openrc` HARUS di section `[pmbootstrap]` (pernah mendarat di `[mirrors]` → rootfs systemd rusak). `remote-setup.sh` sudah diperbaiki (insert di bawah `[pmbootstrap]`).
-6. **DILARANG `rmmod` driver touch** (ilitek/chipone tak unregister charger-notifier → UAF → panic `CFI failure` di `power_supply_changed_work`, terbukti via pstore). Fix permanen = `0002-*.patch` (r10, flag + unreg + teardown wq).
-7. **JANGAN tekan tombol power saat testing** (mayoritas "reboot misterius" adalah intervensi manual). Reboot spontan nyata: watchdog (~10 menitan saat idle/berat) + 1 panic CFI di atas.
-8. Initramfs tak auto-load modul (`modprobe` manual / `modules-initfs` + `modules-load.d` / `local.d`); udev coldplug gagal path `/lib` vs `/usr/lib` untuk sebagian DLKM audio.
-9. `deviceinfo_super_partitions="/dev/disk/by-partlabel/super"` (=sde25); device v3-r2.
-10. `deviceinfo_getty ttyMSM0` tapi driver serial mati → komentar baris `ttyMSM0` di `/etc/inittab` (sementara).
+### B. Mode SPI FIFO vs GPI DMA
+- Bus SPI0 (`qupv3_se0_spi`) tempat chip touchscreen ILITEK terhubung sebelumnya gagal probe dengan error `-517` (deferred probe) karena menunggu kontroler GPI DMA.
+- Mengeliminasi properti `dmas` dan `dma-names` pada `&spi0` memaksa driver `spi-geni-qcom` berjalan dalam mode native FIFO (`GENI_SE_FIFO`). Mode ini sangat efisien, stabil, dan independen dari DMA driver.
 
-## 6. Status kini + langkah berikut (berurutan)
- 
-Kondisi: HP online, kernel **r10 (#11-postmarketOS)**, Plasma Mobile 6.7.5 GUI aktif + touch OK + **Wi-Fi wlan0 aktif & dual-band scan 100% OK**.
-1. **Mobile Data (rmnet_ipa0)**: registrasi jaringan seluler dan koneksi data 4G/5G.
-2. **Audio internal (speaker/mic)**: rute audio via ADSP/HiFi4, UCM config, amp aw882xx/fs1815.
-3. **Bluetooth userspace**: BlueZ di `/dev/ttyHS0` (`bt_wcn3990`).
-4. **Hardware GPU 3D acceleration**: eksplorasi Turnip KGSL backend atau Zink di atas KGSL agar render tidak 100% di CPU llvmpipe.
-5. **Upstream MR**: rapikan aport `device-motorola-fogos` dan ajukan MR ke pmaports.
+### C. SPMI Arbiter & Tombol Fisik Bebas MPM
+- SPMI Arbiter v5 (`1c40000.spmi`) dialihkan interupsinya secara langsung ke native GIC SPI 183:
+  ```dts
+  &spmi_bus {
+      interrupts-extended = <&intc GIC_SPI 183 IRQ_TYPE_LEVEL_HIGH>;
+  };
+  ```
+- Ini membebaskan PMIC PM6125 dan PMR735A dari dependensi Qualcomm MPM (Modem Power Manager) `DOMAIN_BUS_WAKEUP`, memungkinkan tombol Power (`pm8941_pwrkey`) dan Volume Down (`pm8941_resin`) probe seketika tanpa deferred probe.
+- Patch `0005-pinctrl-qcom-optional-wakeup-parent.patch` membuat dependensi MPM pada TLMM bersifat opsional (`num_parents = 0`), menstabilkan interupsi GPIO tanpa hardirq storm.
 
-## 7. Perintah penting
+---
 
-```bash
-~/nura-fogos/scripts/ssh-hp.sh "<cmd>"            # SSH ke HP (user symbiot)
-~/pmbootstrap/pmbootstrap.py checksum/build/install/export  # alur build
-fastboot boot /tmp/postmarketOS-export/boot.img   # tes aman
-fastboot --cmdline "<cmdline + pmos.debug-shell>" boot boot.img  # paksa shell initramfs
-python3 + socket TCP 172.16.42.1:23               # debug shell (tanpa nc)
-```
+## 4. Struktur Repo & Komponen Mainline 6.12
 
-## 8. Catatan Arsitektur Wi-Fi WCN3990 di Nura OS / postmarketOS
+- **Direktori Utama**: `/home/princeofgiri/nura-fogos/`
+- **Paket Kernel Mainline**: `linux-motorola-fogos/`
+  - `APKBUILD`: versi 6.12.16, pkgrel saat ini `42` (target Fase 5).
+  - `sm6375-motorola-fogos.dts`: Device tree bersih mainline untuk Moto G34 5G.
+  - `config-motorola-fogos.aarch64`: Defconfig arm64 mainline 6.12 LTS.
+  - `panel-mot-txd-ili9883c.c`: Driver DRM KMS panel MIPI-DSI untuk panel TXD ILI9883C (720x1600).
+  - `0002-drm-panel-add-txd-ili9883c-dsi-panel.patch`: Integrasi Kconfig dan Makefile panel DRM.
+  - `0003-input-touchscreen-add-ilitek-v3-mmi.patch`: Integrasi driver touchscreen ILITEK v3 MMI.
+  - `0005-pinctrl-qcom-optional-wakeup-parent.patch`: Penanganan optional wakeup-parent TLMM & filter reserved GPIOs.
+  - `ilitek_v3_mmi/`: Source driver touchscreen ILITEK v3 MMI vendor Motorola yang di-backport ke 6.12.
+- **Citra Siap Boot**: `flashable-image/`
+  - `mainline-phase4-r30.img`: Boot image terverifikasi stabil dengan full touch & button support (37 MB).
+  - `mainline-phase5-r42.img`: Boot image Fase 5 terkini (Native DRM/KMS MIPI-DSI Display + Refgen + DPU v6.9).
+- **Skrip Pembantu Pengujian**: `scratch/`
+  - `fastboot_watcher_r42.sh`: Pemantau otomatis transisi fastboot -> booting r42 -> telnet/ssh port scan.
+  - `fastboot_watcher_r30.sh`: Pemantau otomatis transisi fastboot -> booting r30 -> telnet/ssh port scan.
+  - `telnet_probe_phase5.py`: Probe otomatis status DRM KMS / DSI display via port 23.
+  - `telnet_probe.py`: Probe otomatis status kernel via port 23 (menampilkan uname & input devices).
+  - `test_touch_events.py`: Penguji event input touchscreen `/dev/input/event3`.
 
-- Qualcomm downstream `wlan.ko` (`qcacld-3.0`) + `icnss2` pada SM6375 membutuhkan userspace daemon Android (`cnss-daemon`) untuk menyelesaikan handshake QMI sebelum WLAN firmware menerbitkan event `FW_READY`.
-- Partisi stock vendor dan stock system di-mount secara read-only dari partisi `super` (`/dev/sde25`).
-- Android runtime APEX diekstrak untuk menyediakan Bionic libc dan dynamic linker 64-bit (`linker64`).
-- Android `binderfs` dimount di `/dev/binderfs` dengan node `/dev/binder` dan `/dev/vndbinder`.
-- Bionic WaitForProperty and SELinux checks pada daemon vendor di-bypass secara dinamis via binary patch minimal (4 byte di `libbinder.so` dan 8 byte di `vndservicemanager`).
-- Stack daemon vendor (`vndservicemanager`, `pm-service`, `pm-proxy`, `cnss-daemon`) dikelola secara native via OpenRC service `/etc/init.d/fogos-wifi`.
-- `wlan0` terdaftar secara native di kernel dan NetworkManager, mendukung pemindaian dual-band 2.4GHz dan 5GHz (1170 Mbit/s, 802.11ac).
+---
 
+## 5. Roadmap Eksekusi Mainline
+
+| Fase | Deskripsi | Status | Catatan Verifikasi |
+|---|---|---|---|
+| **Fase 0** | Clean Source Tree & Clang Toolchain | **SELESAI** | Linux 6.12.16 LTS + Clang 23 |
+| **Fase 1** | RAM-Only Live Shell via SimpleDRM | **SELESAI** | Konsol teks tty0 tampil di layar via simpledrm |
+| **Fase 2** | Micron UFS 2.2 Storage Bring-Up | **SELESAI** | Semua LUN SCSI sda-sdf & partisi sde26 terdeteksi |
+| **Fase 3** | Transisi ke Rootfs Fisik (/dev/sde26) | **SELESAI** | OpenRC default runlevel + TinyDM + KDE Plasma Mobile |
+| **Fase 4** | Input Buttons & ILITEK Multitouch | **SELESAI** | Power, VolDown, VolUp, & 10-point touch teruji riil |
+| **Fase 5** | Native Display DSI / DRM KMS (`msm_drm`) | **IN PROGRESS** | Transisi dari simpledrm ke `panel-mot-txd-ili9883c.c` + Freedreno |
+| **Fase 6** | Modem QRTR & Wi-Fi ath10k | RENCANA | Subsystem Hexagon MPSS via QRTR native |
+
+---
+
+## 6. Detail Eksekusi Fase 5 (Native Display DSI / KMS)
+
+### Target Teknis
+1. Menggantikan `simple-framebuffer` (`framebuffer@85200000`) dengan driver DRM KMS native Qualcomm (`msm_drm`).
+2. Mengaktifkan node MDSS (`&mdss`), DSI controller (`&mdss_dsi0`), dan DSI PHY (`&mdss_dsi0_phy`).
+3. Menghubungkan panel DSI `panel@0` dengan `compatible = "mot,txd-ili9883c"` di bawah `&mdss_dsi0`.
+4. Mengonfigurasi regulator daya panel:
+   - `vddio`: TLMM GPIO 11 (1.8V)
+   - `avdd`: TLMM GPIO 84 (6.0V)
+   - `avee`: TLMM GPIO 85 (6.0V / -6.0V)
+5. Mengonfigurasi pin kontrol:
+   - Reset GPIO: `&pmr735a_gpios 2 GPIO_ACTIVE_LOW`
+   - TE GPIO: `&tlmm 23 0`
+6. Backlight: Pengaturan DCS backlight via MIPI DSI command 0x51 (`MIPI_DCS_SET_DISPLAY_BRIGHTNESS`).
+7. Memastikan output DRM KMS terdaftar di `/dev/dri/card0` sebagai `card0-DSI-1` dan mendukung akselerasi rendering hardware.
+
+---
+
+## 7. Arsip: Catatan Porting Kernel Downstream 5.4.302 (Referensi Historis)
+
+*(Disimpan sebagai referensi nilai register dan konfigurasi peripheral vendor)*
+
+- **Kernel Downstream**: `5.4.302-r10` (`#11-postmarketOS`) pernah berjalan stabil di slot `_b`.
+- **Wi-Fi WCN3990**: Pada downstream 5.4, `wlan0` membutuhkan stack vendor daemon Android (`vndservicemanager`, `pm-service`, `pm-proxy`, `cnss-daemon`) via chroot Bionic libc dari partisi `super` (`/dev/sde25`) dan mount binderfs di `/dev/binderfs`.
+- **Audio Downstream**: Sound card `holi-9370_fs1815-snd-card` terdaftar di ADSP dengan firmware ACDB.
+- **Modem Downstream**: Subsystem Hexagon MPSS dimuat via `rmtfs -r -P` (membutuhkan `CONFIG_QCOM_RMTFS_MEM`).

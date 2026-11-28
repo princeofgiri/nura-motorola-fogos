@@ -2724,3 +2724,23 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   - `/dev/input/event3` (`ILITEK_TDDI`): `MT_X: 0..2879`, `MT_Y: 0..6399`
   - User confirmed **swipe-up unlock, PIN entry, and Power button sleep/wake** all work on Plasma Mobile.
   - Note: `rmtfs` (`-r -P -s`) triggered a modem/SoC reset on the fresh rootfs when serving `modem_fs1`/`modem_fs2`; left `pd-mapper`/`rmtfs` out of `default` runlevel for stability while investigating in next step.
+
+## Build #102 (`r102`) — Bisection `rmtfs` / `ath10k_snoc` Reset & `pstore` Capture [PARTIAL]
+- **Findings**:
+  1. **Zero-Byte `.jsn` Files in `r100_export` Rootfs**: `/lib/firmware/{adspr,adsps,adspua,cdspr,modemr,modemuw}.jsn` were 0-byte files in the fresh rootfs, causing `pd-mapper` to serve 0 protection domains. Restored real `.jsn` files (`403`–`719` bytes) from `/run/msm-firmware-loader/mnt/modem_b/image/*.jsn` and `sync`ed.
+  2. **Kernel Bisection (`boot-r99-newuuid.img` vs `boot-r102.img`)**: Booting `boot-r99-newuuid.img` exhibited the exact same `rmtfs`/modem reset behavior on `r100_export`, confirming `r102` (`ilitek_v3.h`) is not a regression.
+  3. **`pstore` (`console-ramoops-0`, 68 KB, `loglevel=8 ignore_loglevel`)**: Captured full kernel log up to `remoteproc remoteproc0: remote processor 6080000.remoteproc is now up` (`38.05s`) followed by a silent hardware/TrustZone/modem reset (no Linux kernel panic or oops).
+  4. **Stability Workaround**: `blacklist ath10k_snoc` kept in `/etc/modprobe.d/blacklist-ath10k.conf` (and `15-wifi-modem.start` disabled) so `r102` Plasma Mobile boots cleanly and stays stable.
+
+## Build #103 (`r103`–`r106`) — Audio ADSP, APR/Q6DSP, LPASS Macros, & SoundWire Bring-Up [PARTIAL]
+- **Changes (`r103` -> `r106`)**:
+  - Enabled `&remoteproc_adsp` (`adsp.mbn`) + `glink-edge` -> `apr` (`qcom,apr-v2`, `q6core`, `q6afe`, `q6asm` with `dai@0..2`, `q6adm`) in `sm6375-motorola-fogos.dts`.
+  - Enabled `CONFIG_SND_SOC_WCD937X=m` & `CONFIG_SND_SOC_WCD937X_SDW=m` in `config-motorola-fogos.aarch64`.
+  - Added `vamacro@a730000`, `rxmacro@a600000`, `txmacro@a620000`, `swr1@a610000` (`wcd937x_rx`), `swr0@a740000` (`wcd937x_tx`), `wcd937x` (`qcom,wcd9370-codec`), and `sound` (`qcom,sm8250-sndcard`).
+  - Removed `LPASS_HW_MACRO_VOTE` / `LPASS_HW_DCODEC_VOTE` from LPASS macros (SM6375 ADSP returns `Unknown cmd 0x100f4`) and added `qcom,dmic-sample-rate`.
+- **Verification (`r106`, `Linux 6.12.16 #107-postmarketOS`) [Verified]**:
+  - `remoteproc1` (`a400000.remoteproc`, `adsp.mbn`) boots automatically in 0.32s (`running`), `apr_audio_svc` registers `q6core`/`q6afe`/`q6asm`/`q6adm`.
+  - `vamacro`, `rxmacro`, `txmacro`, and both `qcom-soundwire` (`a610000.soundwire` & `a740000.soundwire`, v1.6.0) probe cleanly.
+  - `wcd937x_codec` binds both `sdw:2:0:0217:010a:00:4` (RX) and `sdw:3:0:0217:010a:00:3` (TX), then times out with `soundwire device init timeout` (`-110`, both slaves `UNATTACHED`).
+- **Remaining for Audio**:
+  - Enable `lpass_tlmm` (`CONFIG_PINCTRL_SM8250_LPASS_LPI=m`) for LPI SoundWire CLK/DATA pinmux and verify `wcd937x` reset GPIO (`tlmm 32`) + `swr0` GIC SPI; then add `fs1815` (`0x34`/`0x35` on `i2c10`) for built-in stereo speakers.

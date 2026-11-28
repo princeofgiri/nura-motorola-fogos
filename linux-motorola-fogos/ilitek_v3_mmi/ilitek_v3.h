@@ -624,8 +624,8 @@ struct ilitek_pen_info {
  /* define the width and heigth of a screen. */
 #define TOUCH_SCREEN_X_MIN			0
 #define TOUCH_SCREEN_Y_MIN			0
-#define TOUCH_SCREEN_X_MAX			720
-#define TOUCH_SCREEN_Y_MAX			1440
+#define TOUCH_SCREEN_X_MAX			2880
+#define TOUCH_SCREEN_Y_MAX			6400
 #define MAX_TOUCH_NUM				10
 #define MAX_PEN_NUM			     	1
 #define PEN_INDEX	 				10

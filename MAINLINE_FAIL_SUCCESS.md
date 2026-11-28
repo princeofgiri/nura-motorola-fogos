@@ -2702,3 +2702,25 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   - SPMI devices `0-02` and `0-03` (`PM7250B`) registered; `iio:device1` (`1c40000.spmi:pmic@2:adc@3100`) reports `vbat_sns` (`3.829 V`–`3.843 V`), `usb_in_v_div_16` (`4.969 V`), `usb_in_i_uv` (`99.7 mA`), `chg_temp` (`40.58 °C`).
   - `/sys/class/power_supply/battery/uevent`: `POWER_SUPPLY_STATUS=Charging`, `POWER_SUPPLY_VOLTAGE_NOW=3843099`, `POWER_SUPPLY_CAPACITY=46`, `POWER_SUPPLY_CHARGE_FULL_DESIGN=5000000`.
   - `upower -d`: `DisplayDevice` shows `state: charging`, `energy-full-design: 22.25 Wh`, `percentage: 40%`, `icon-name: 'battery-good-charging-symbolic'`.
+
+## Build #100 (`r99`) — Mainline Wi-Fi (`ath10k_snoc` / WCN3990) [VERIFIED]
+- **Changes (`r99`)**:
+  - Enabled `&wifi` (`wifi@c800000`, `qcom,wcn3990-wifi`) in `linux-motorola-fogos/sm6375-motorola-fogos.dts` with the five WCN3990 regulator supplies (`pmr735a_l2`, `pm6125_l16`, `pm6125_l2`, `pm6125_l23`, `pm6125_l21`), verified against downstream `blair.dtsi`.
+  - Placed WCN3990 firmware in `/lib/firmware/ath10k/WCN3990/hw1.0/` on `/dev/sde26` (`firmware-5.bin`, `board-2.bin`, `wlanmdsp.mbn -> modem_b/image/wlanmdsp.mbn`, `board.bin -> modem_b/image/bdwlan_fogos_ipa.bin`).
+- **Verification (`r99`, `Linux 6.12.16 #100-postmarketOS`) [Verified]**:
+  - `ath10k_snoc c800000.wifi: Adding to iommu group 5`
+  - After starting `pd-mapper`, `rmtfs`, and `6080000.remoteproc`, `ath10k_snoc` completed QMI handshake with WLAN firmware (`qmi chip_id 0x150`, `fw_build_id WLAN.HL.3.3.2-00501-QCAHLSWMTPLZ-1.48505.7`, `wcn3990 hw1.0`, `htt-ver 3.128 wmi-op 4 htt-op 3`).
+  - `wlan0` interface UP (`<NO-CARRIER,BROADCAST,MULTICAST,UP>`).
+  - `nmcli dev wifi list` successfully scanned both 2.4 GHz and 5 GHz networks (multiple APs detected up to 100% signal / `1170 Mbit/s`).
+
+## Build #101 (`r100`–`r102`) — Touchscreen Full-Range (`2880x6400`), Power Button, & Full Reflash [VERIFIED]
+- **Root Causes Found & Fixed**:
+  1. **Module vs Built-in (`r100` -> `r101`)**: Setting `CONFIG_TOUCHSCREEN_ILITEK_V3_MMI=m` (`r100`) and attempting `rmmod ilitek_v3_mmi` caused bootloops; reverted to `CONFIG_TOUCHSCREEN_ILITEK_V3_MMI=y` with `/etc/local.d/05-ilitek-fw.start` (`cat /proc/ilitek/fw_upgrade`).
+  2. **Boot Image Load Address (`r101`)**: `pmbootstrap` packed `boot-r101.img` with base `0x0` (`kernel=0x8000`) instead of `0x10000000` (`kernel=0x10008000`), causing ABL instant reboot before kernel start. Repacked with `mkbootimg --base 0x10000000 --kernel_offset 0x00008000 --ramdisk_offset 0x02800000 --tags_offset 0x00000100 --dtb_offset 0x03800000`.
+  3. **Power Button (`fogos-powerd`)**: `fogos-powerd` grabbed `pm8941_pwrkey` (`EVIOCGRAB`) and wrote to downstream `/sys/class/backlight/panel0-backlight/brightness`, blocking wake-up on mainline. Disabled `fogos-powerd` from `default` runlevel (`kwin_wayland` + `elogind` handle Power key natively).
+  4. **Touchscreen Coordinate Clamping (`r101` -> `r102`)**: At boot (`t=3.3s`, before `ILITEK_FW` loads), `ili_input_register()` registered `/dev/input/event3` using `TOUCH_SCREEN_X_MAX`/`TOUCH_SCREEN_Y_MAX`. When `ILITEK_FW` (`132.40.9.0`) loaded, it reported 4x coordinates (`2880x6400`), causing `kwin_libinput` to drop touches (`Axis 0x30035 value 1365 is outside expected range [-36, 755]`). Updated `TOUCH_SCREEN_X_MAX` to `2880` and `TOUCH_SCREEN_Y_MAX` to `6400` in `linux-motorola-fogos/ilitek_v3_mmi/ilitek_v3.h`.
+- **Verification (`r102`, `Linux 6.12.16 #103-postmarketOS`) [Verified]**:
+  - `/proc/ilitek/ver_info`: `FW version = 132.40.9.0`
+  - `/dev/input/event3` (`ILITEK_TDDI`): `MT_X: 0..2879`, `MT_Y: 0..6399`
+  - User confirmed **swipe-up unlock, PIN entry, and Power button sleep/wake** all work on Plasma Mobile.
+  - Note: `rmtfs` (`-r -P -s`) triggered a modem/SoC reset on the fresh rootfs when serving `modem_fs1`/`modem_fs2`; left `pd-mapper`/`rmtfs` out of `default` runlevel for stability while investigating in next step.

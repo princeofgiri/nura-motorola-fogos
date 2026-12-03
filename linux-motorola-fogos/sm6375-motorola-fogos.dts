@@ -182,6 +182,25 @@
 
 &spmi_bus {
 	interrupts-extended = <&intc GIC_SPI 183 IRQ_TYPE_LEVEL_HIGH>;
+
+	pmic@PM7250B_SID {
+		pm7250b_charger: charger@1000 {
+			compatible = "qcom,pm7250b-charger";
+			reg = <0x1000>;
+			interrupts = <PM7250B_SID 0x12 0x02 IRQ_TYPE_EDGE_BOTH>,
+				     <PM7250B_SID 0x13 0x04 IRQ_TYPE_EDGE_BOTH>,
+				     <PM7250B_SID 0x13 0x07 IRQ_TYPE_EDGE_RISING>,
+				     <PM7250B_SID 0x16 0x01 IRQ_TYPE_EDGE_RISING>;
+			interrupt-names = "bat-ov",
+					  "usb-plugin",
+					  "usbin-icl-change",
+					  "wdog-bark";
+			io-channels = <&pm7250b_adc ADC5_USB_IN_V_16>,
+				      <&pm7250b_adc ADC5_USB_IN_I>;
+			io-channel-names = "usbin_v", "usbin_i";
+			monitored-battery = <&bat>;
+		};
+	};
 };
 
 &pmr735a_gpios {
@@ -346,8 +365,8 @@
 		};
 
 		pm6125_l14: l14 {
-			regulator-min-microvolt = <1620000>;
-			regulator-max-microvolt = <1980000>;
+			regulator-min-microvolt = <1800000>;
+			regulator-max-microvolt = <1800000>;
 		};
 
 		pm6125_l15: l15 {
@@ -950,6 +969,25 @@
 					#address-cells = <1>;
 					#size-cells = <0>;
 					#sound-dai-cells = <1>;
+
+					dai@10 {
+						reg = <PRIMARY_MI2S_RX>;
+						qcom,sd-lines = <0>;
+					};
+
+					dai@12 {
+						reg = <SECONDARY_MI2S_RX>;
+						qcom,sd-lines = <0>;
+					};
+
+					dai@14 {
+						reg = <TERTIARY_MI2S_RX>;
+						qcom,sd-lines = <0>;
+					};
+
+					dai@70 {
+						reg = <RX_CODEC_DMA_RX_0>;
+					};
 				};
 
 				q6afecc: clock-controller {
@@ -968,6 +1006,7 @@
 					#address-cells = <1>;
 					#size-cells = <0>;
 					#sound-dai-cells = <1>;
+					iommus = <&apps_smmu 0xa1 0x0>;
 
 					dai@0 {
 						reg = <0>;
@@ -999,10 +1038,105 @@
 };
 
 &soc {
+	lpass_tlmm: pinctrl@a7c0000 {
+		compatible = "qcom,sc7280-lpass-lpi-pinctrl";
+		reg = <0 0x0a7c0000 0 0x20000>,
+		      <0 0x0a950000 0 0x10000>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-ranges = <&lpass_tlmm 0 0 14>;
+
+		rx_swr_active: rx-swr-active-state {
+			clk-pins {
+				pins = "gpio3";
+				function = "swr_rx_clk";
+				drive-strength = <10>;
+				bias-disable;
+			};
+
+			data-pins {
+				pins = "gpio4", "gpio5";
+				function = "swr_rx_data";
+				drive-strength = <10>;
+				bias-bus-hold;
+			};
+		};
+
+		tx_swr_active: tx-swr-active-state {
+			clk-pins {
+				pins = "gpio0";
+				function = "swr_tx_clk";
+				drive-strength = <10>;
+				bias-disable;
+			};
+
+			data-pins {
+				pins = "gpio1", "gpio2";
+				function = "swr_tx_data";
+				drive-strength = <10>;
+				bias-bus-hold;
+			};
+		};
+
+		lpi_i2s1_active: lpi-i2s1-active-state {
+			clk-pins {
+				pins = "gpio6";
+				function = "i2s1_clk";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+
+			ws-pins {
+				pins = "gpio7";
+				function = "i2s1_ws";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+
+			data-pins {
+				pins = "gpio8", "gpio9";
+				function = "i2s1_data";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+		};
+
+		lpi_i2s2_active: lpi-i2s2-active-state {
+			clk-pins {
+				pins = "gpio10";
+				function = "i2s2_clk";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+
+			ws-pins {
+				pins = "gpio11";
+				function = "i2s2_ws";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+
+			data-pins {
+				pins = "gpio12", "gpio13";
+				function = "i2s2_data";
+				drive-strength = <8>;
+				bias-disable;
+				output-high;
+			};
+		};
+	};
+
 	vamacro: codec@a730000 {
-		compatible = "qcom,sm8250-lpass-va-macro";
+		pinctrl-names = "default";
+		pinctrl-0 = <&tx_swr_active>;
+		compatible = "qcom,sm8550-lpass-va-macro";
 		reg = <0 0x0a730000 0 0x1000>;
-		clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
+		clocks = <&q6afecc LPASS_CLK_ID_VA_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>;
 		clock-names = "mclk";
 		qcom,dmic-sample-rate = <600000>;
 		#clock-cells = <0>;
@@ -1011,10 +1145,13 @@
 	};
 
 	rxmacro: codec@a600000 {
+		pinctrl-names = "default";
+		pinctrl-0 = <&rx_swr_active>;
 		compatible = "qcom,sm8250-lpass-rx-macro";
 		reg = <0 0x0a600000 0 0x1000>;
-		clocks = <&q6afecc LPASS_CLK_ID_TX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
-			 <&q6afecc LPASS_CLK_ID_TX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+		qcom,rx-mclk-mode-muxsel = <0x0a5640d8>;
+		clocks = <&q6afecc LPASS_CLK_ID_RX_CORE_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
+			 <&q6afecc LPASS_CLK_ID_RX_CORE_NPL_MCLK LPASS_CLK_ATTRIBUTE_COUPLE_NO>,
 			 <&vamacro>;
 		clock-names = "mclk", "npl", "fsgen";
 		#clock-cells = <0>;
@@ -1024,15 +1161,16 @@
 
 	swr1: soundwire@a610000 {
 		reg = <0 0x0a610000 0 0x2000>;
-		compatible = "qcom,soundwire-v1.5.1";
+		compatible = "qcom,soundwire-v1.6.0";
+		qcom,swrm-hctl-reg = <0x0a6a9098>;
 		interrupts = <GIC_SPI 297 IRQ_TYPE_LEVEL_HIGH>;
 		clocks = <&rxmacro>;
 		clock-names = "iface";
 		label = "RX";
 		qcom,din-ports = <0>;
 		qcom,dout-ports = <5>;
-		qcom,ports-sinterval-low =	/bits/ 8 <0x03 0x1f 0x1f 0x07 0x00>;
-		qcom,ports-offset1 =		/bits/ 8 <0x00 0x00 0x0b 0x01 0x00>;
+		qcom,ports-sinterval-low =	/bits/ 8 <0x03 0x3f 0x1f 0x07 0x03>;
+		qcom,ports-offset1 =		/bits/ 8 <0x00 0x00 0x0b 0x01 0x01>;
 		qcom,ports-offset2 =		/bits/ 8 <0x00 0x00 0x0b 0x00 0x00>;
 		qcom,ports-hstart =		/bits/ 8 <0xff 0x03 0xff 0xff 0xff>;
 		qcom,ports-hstop =		/bits/ 8 <0xff 0x06 0xff 0xff 0xff>;
@@ -1066,8 +1204,9 @@
 
 	swr0: soundwire@a740000 {
 		reg = <0 0x0a740000 0 0x2000>;
-		compatible = "qcom,soundwire-v1.5.1";
-		interrupts-extended = <&tlmm 128 IRQ_TYPE_LEVEL_HIGH>;
+		compatible = "qcom,soundwire-v1.6.0";
+		qcom,swrm-hctl-reg = <0x0a7ec100>;
+		interrupts = <GIC_SPI 296 IRQ_TYPE_LEVEL_HIGH>;
 		clocks = <&vamacro>;
 		clock-names = "iface";
 		label = "TX";
@@ -1097,7 +1236,7 @@
 / {
 	wcd937x: codec {
 		compatible = "qcom,wcd9370-codec";
-		reset-gpios = <&tlmm 32 GPIO_ACTIVE_LOW>;
+		reset-gpios = <&tlmm 83 GPIO_ACTIVE_LOW>;
 		vdd-rxtx-supply = <&pm6125_l9>;
 		vdd-px-supply = <&pm6125_l9>;
 		vdd-buck-supply = <&pm6125_l14>;
@@ -1109,18 +1248,23 @@
 		#sound-dai-cells = <1>;
 	};
 
+	spdif_dit: spdif-dit {
+		compatible = "linux,spdif-dit";
+		#sound-dai-cells = <0>;
+	};
+
 	sound {
 		compatible = "qcom,sm8250-sndcard";
 		model = "Motorola-Moto-G34-5G";
+		pinctrl-names = "default";
+		pinctrl-0 = <&mi2s0_active &lpi_i2s1_active &lpi_i2s2_active &fsm_en_active>;
 		audio-routing =
 			"IN1_HPHL", "HPHL_OUT",
 			"IN2_HPHR", "HPHR_OUT",
-			"AMIC1", "MIC BIAS1",
-			"AMIC2", "MIC BIAS2",
-			"AMIC3", "MIC BIAS3",
-			"TX SWR_INPUT", "ADC1_OUTPUT",
-			"TX SWR_INPUT", "ADC2_OUTPUT",
-			"TX SWR_INPUT", "ADC3_OUTPUT";
+			"IN3_AUX", "AUX_OUT",
+			"Rcv IN", "EAR",
+			"Spk IN", "AUX";
+		aux-devs = <&fs1815_rcv>, <&fs1815_spk>;
 
 		mm1-dai-link {
 			link-name = "MultiMedia1";
@@ -1136,6 +1280,45 @@
 			};
 		};
 
+		pri-mi2s-dai-link {
+			link-name = "Primary MI2S Playback";
+			cpu {
+				sound-dai = <&q6afedai PRIMARY_MI2S_RX>;
+			};
+			codec {
+				sound-dai = <&spdif_dit>;
+			};
+			platform {
+				sound-dai = <&q6routing>;
+			};
+		};
+
+		sec-mi2s-dai-link {
+			link-name = "Secondary MI2S Playback";
+			cpu {
+				sound-dai = <&q6afedai SECONDARY_MI2S_RX>;
+			};
+			codec {
+				sound-dai = <&spdif_dit>;
+			};
+			platform {
+				sound-dai = <&q6routing>;
+			};
+		};
+
+		ter-mi2s-dai-link {
+			link-name = "Tertiary MI2S Playback";
+			cpu {
+				sound-dai = <&q6afedai TERTIARY_MI2S_RX>;
+			};
+			codec {
+				sound-dai = <&spdif_dit>;
+			};
+			platform {
+				sound-dai = <&q6routing>;
+			};
+		};
+
 		wcd-playback-dai-link {
 			link-name = "WCD Playback";
 			cpu {
@@ -1148,18 +1331,46 @@
 				sound-dai = <&q6routing>;
 			};
 		};
+	};
+};
 
-		wcd-capture-dai-link {
-			link-name = "WCD Capture";
-			cpu {
-				sound-dai = <&q6afedai TX_CODEC_DMA_TX_3>;
-			};
-			codec {
-				sound-dai = <&wcd937x 1>, <&swr0 0>, <&txmacro 0>;
-			};
-			platform {
-				sound-dai = <&q6routing>;
-			};
-		};
+&tlmm {
+	mi2s0_active: mi2s0-active-state {
+		pins = "gpio88", "gpio89", "gpio90", "gpio91";
+		function = "mi2s_0";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	fsm_en_active: fsm-en-active-state {
+		pins = "gpio58", "gpio86";
+		function = "gpio";
+		drive-strength = <2>;
+		bias-disable;
+		output-high;
+	};
+};
+
+&qupv3_id_1 {
+	status = "okay";
+};
+
+&i2c10 {
+	status = "okay";
+	/delete-property/ dmas;
+	/delete-property/ dma-names;
+	#address-cells = <1>;
+	#size-cells = <0>;
+
+	fs1815_rcv: amplifier@34 {
+		compatible = "foursemi,fs1815";
+		reg = <0x34>;
+		sound-name-prefix = "Rcv";
+	};
+
+	fs1815_spk: amplifier@35 {
+		compatible = "foursemi,fs1815";
+		reg = <0x35>;
+		sound-name-prefix = "Spk";
 	};
 };

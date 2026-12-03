@@ -2744,3 +2744,49 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   - `wcd937x_codec` binds both `sdw:2:0:0217:010a:00:4` (RX) and `sdw:3:0:0217:010a:00:3` (TX), then times out with `soundwire device init timeout` (`-110`, both slaves `UNATTACHED`).
 - **Remaining for Audio**:
   - Enable `lpass_tlmm` (`CONFIG_PINCTRL_SM8250_LPASS_LPI=m`) for LPI SoundWire CLK/DATA pinmux and verify `wcd937x` reset GPIO (`tlmm 32`) + `swr0` GIC SPI; then add `fs1815` (`0x34`/`0x35` on `i2c10`) for built-in stereo speakers.
+
+## Build #107–#113 (`r107`–`r113`) — WCD937x SoundWire Debugging (`pm6125_l14`, `gpio83`, `sc7280-lpass-lpi-pinctrl`, `pd-mapper`) [IN PROGRESS]
+- **Findings & Fixes Applied**:
+  1. **PM6125 L14 Voltage (`r110`)**: `pm6125_l14` (`vdd-buck`) defaulted to `1620mV` (`min=1620000`), whereas `holi-audio-fogos-overlay.dtsi` specifies `1800000`. Fixed `pm6125_l14` to `1800000`–`1800000` (`1800mV` verified in `regulator_summary`).
+  2. **`vamacro` SWR Master (`r110`)**: `qcom,sm8250-lpass-va-macro` had `has_swr_master = false`; switched to `qcom,sm8550-lpass-va-macro` (`has_swr_master = true`) and updated `swr0`/`swr1` to `qcom,soundwire-v1.6.0`. This cleared `swrm_wait_for_frame_gen_enabled: link status not disconnected` on `a740000.soundwire` at boot.
+  3. **`pd-mapper` OpenRC Service (`r111`)**: `qcom_pd_mapper` printed `PDM: no support for the platform, userspace daemon might be required`. Enabled `pd-mapper` in OpenRC `default` runlevel (`rc-update add pd-mapper default`); `apr_audio_svc` now registers `q6core`/`q6afe`/`q6asm`/`q6adm` automatically on every boot.
+  4. **Stock DTB (`downstream_boot_unpacked/dtb`) Verification**:
+     - **Reset GPIO (`r111`/`r112`)**: `wcd937x` reset on `fogos` is **`gpio83`** (`output-high`), NOT `gpio32` (`msm_cdc_pinctrl@32` was an arbitrary unit-address). Fixed `reset-gpios = <&tlmm 83 GPIO_ACTIVE_LOW>;`.
+     - **LPASS LPI Pinmux (`r112`)**: `pinctrl-sm8250-lpass-lpi` muxed `gpio5` (`swr_rx_data`) to `func2`, whereas stock DTB uses `func1`. Switched `lpass_tlmm` to `qcom,sc7280-lpass-lpi-pinctrl` (`CONFIG_PINCTRL_LPASS_LPI=y`, `CONFIG_PINCTRL_SC7280_LPASS_LPI=y`) and synced `/usr/lib/modules` (`r112` BTF). This eliminated `SWR bus clsh detected` at boot on `a610000.soundwire`.
+- **Failed Trials (DO NOT REPEAT)**:
+  - **`r111` (`0x0a95a000` slew reg)**: Changing `lpass_tlmm` second reg from `0x0a950000` to `0x0a95a000` with `slew-rate = <1>` caused a silent SoC reset into fastboot. Keep `0x0a950000` and omit `slew-rate`.
+  - **`r113` (`TX_CORE_MCLK` on `rxmacro`/`vamacro`)**: Switching `rxmacro` and `vamacro` from `RX_CORE_MCLK`/`VA_CORE_MCLK` to `TX_CORE_MCLK`/`TX_CORE_NPL_MCLK` caused an immediate reset into fastboot (recovery fallback fixed via `fastboot set_active b`). Keep `RX_CORE_MCLK` on `rxmacro` and `VA_CORE_MCLK` on `vamacro`.
+- **Current Blocker on `r112` (`Linux 6.12.16 #113-postmarketOS`)**:
+  - `a610000.soundwire` (`swr1`) and `a740000.soundwire` (`swr0`) register cleanly at boot, `l9=1800mV`, `l14=1800mV`, `gpio83` claimed, `gpio0..5` muxed to `func1`, yet **0 interrupts** fire on `GICv3 329`/`330` and `wcd937x_codec` still times out (`-110`).
+  - Downstream DTB additionally uses `qcom,swrm-hctl-reg` (`0x0a6a9098` on `swr1`, `0x0a7ec100` on `swr0`) and `bolero-clk-rsc-mngr` (`qcom,rx_mclk_mode_muxsel = <0x0a5640d8>`, `qcom,va_mclk_mode_muxsel = <0x0a7a0000>`), which are not implemented in mainline 6.12.16 `drivers/soundwire/qcom.c` / `lpass-*-macro.c`.
+
+## Build #114–#120 (`r114`–`r120`) — FS1815 + Speaker Routing Discovery & SoundWire `hctl`/`muxsel` Trial
+- **FS1815 I2C & Stock `audio.start` Discovery (`r114`–`r119`)**:
+  - Enabled `i2c10` (`4c90000.i2c`, FIFO mode), verified `0x34` (`fs1815_rcv`) & `0x35` (`fs1815_spk`) ACK on `/dev/i2c-0`.
+  - Extracted `fs1815_dlkm.ko` from `vendor_a` (`super`) read-only: `fs1815_start_up` sets `0x11=0x008f`, `0x10=0x0000`, and `fsm_i2c_probe` sets `gpio58` & `gpio86` **HIGH** (`output-high`). Setting `gpio58`/`gpio86` HIGH immediately changed `0x35` reg `0x04` from `0x0180` to `0x7580`.
+  - Checked `main` branch (`device-motorola-fogos/audio.start`) & stock `vendor_a/etc/audio_platform_info.xml`: Moto G34 (`fogos`) speaker audio is **analog-input FS1815** fed by **`RX_CDC_DMA_RX_0` → `RX_MACRO` → `WCD937x` (`EAR_RDAC` + `AUX_RDAC`)**, NOT `PRI_MI2S_RX`/`SEC_MI2S_RX`/`TERT_MI2S_RX` (and `downstream_dtb.dts` has no `mi2s_0` `gpio88..91` pins).
+- **Failed Trial (`r120`) — DO NOT REPEAT**:
+  - Direct APPS `devm_ioremap` + `readl`/`writel` to `qcom,swrm-hctl-reg` (`0x0a6a9098` / `0x0a7ec100`) in `drivers/soundwire/qcom.c` and `qcom,rx-mclk-mode-muxsel` (`0x0a5640d8`) in `lpass-rx-macro.c` caused a boot reset into fastboot/recovery (NOC/XPU abort when accessing unclocked/ADSP-owned LPASS registers from APPS before ADSP GFMUX is up).
+  - Built `scratch/boot-r120b.img` with `qcom,swrm-hctl-reg` and `qcom,rx-mclk-mode-muxsel` removed from DTS.
+
+## Build #121–#133 (`r121`–`r133`) — Charging (`pm7250b-charger`), Speaker (`fs1815`), SoundWire/WCD937x, & PulseAudio [VERIFIED]
+- **PM7250B Charging (`0014`) [Verified]**:
+  - Added `0014-power-supply-qcom-smb2-add-pm7250b-smb5.patch` and `pm7250b_charger` DTS node; verified `status=Charging`, `online=1`, `current_max=500000`, battery charged 14% → 92%+ (`4296` mV in fastboot).
+- **SoundWire + WCD937x + FS1815 Speaker (`0012`, `0013`, `0015`, `0016`) [Verified]**:
+  - `0013-soundwire-qcom-rxmacro-sm6375-hctl-muxsel.patch`: clears `qcom,swrm-hctl-reg` bit 1 inside `qcom_swrm_init()` / `swrm_runtime_resume()` and sets `0x0a5640d8 = 0x1` inside `swclk_gate_enable()` AFTER `rx->mclk` is enabled (avoiding `r120` NOC/XPU abort).
+  - `0015-asoc-codecs-add-foursemi-fs1815-amp.patch` (`CONFIG_SND_SOC_FS1815=m`): FourSemi FS1815 driver for `0x34` (`Rcv`) & `0x35` (`Spk`) on `i2c10`; both probe (`id=0x0012`) and `0x35` reg `0x04` boosts to `0x7580` during playback via `WCD937x` `AUX_OUT`.
+  - `0016-asoc-codecs-wcd-clsh-v2-fix-state-bitmask.patch`: fixed `wcd_clsh_ctrl_set_state()` returning early on `nstate == ctrl->state` before checking `PRE_DAC` vs `POST_PA`, which broke 2nd playback (`WCD937X_ANA_RX_SUPPLIES` `0x3008` stuck without `VPOS`/`VNEG`). Verified `0x3008=0xcd` on consecutive playbacks.
+  - **SWR Port 4 (`AUX_OUT`) `sinterval-low`**: `0x03` (`r132`) caused pure noise + `pcm_write: I/O error`; reverted line 1172 of `sm6375-motorola-fogos.dts` back to `0x07` (`<0x03 0x3f 0x1f 0x07 0x03>`). Clean playback verified on `test10.wav`, `test20.wav`, and `paplay`.
+- **PulseAudio / Setting - Sound Fixes on Device (`/dev/sde26`, synced) [Verified]**:
+  - Commented out `load-module module-alsa-source device=hw:0,0 source_name=mic` in `/etc/pulse/default.pa.d/50-fogos.pa` (which crashed PulseAudio at boot before `card 0` finished probing).
+  - Added `exit-idle-time = -1` in `/etc/pulse/daemon.conf` and `tsched=0` on `module-udev-detect` in `/etc/pulse/default.pa` (preventing `q6asm-dai` timer-scheduling hang).
+  - Installed UCM2 `Motorola-Moto-G34-5G.conf` + `HiFi-fogos.conf` in `/usr/share/alsa/ucm2/Qualcomm/sm8250/`; `alsa_output.platform-sound.HiFi__Speaker__sink` (`Built-in Audio Bottom Speaker`) now auto-loads after boot and follows the UI volume slider.
+- **Failed Trials — 1.28× Audio Tempo (`10s` plays in `12.85s`, ~`37.5 kHz` vs `48 kHz`) (DO NOT REPEAT)**:
+  - `rx_mclk_mode_muxsel = 0` (omitted) or `2` → `aplay: write error: I/O error`.
+  - `rxmacro` `mclk`/`npl` = `24576000` or `22579200` (from `downstream_dtb.dts` `0x1588800`), or `mclk=24576000, npl=19200000` (`r134`/`r135`) → `I/O error`.
+  - `vamacro` `qcom,va-mclk-mode-muxsel = <0x0a7a0000>` (`va_muxsel_val=1`, `r136`) → `swr0` `link status not disconnected` & `wcd937x` timeout `-110`.
+  - `vamacro` `va_mclk_freq = 24576000` → `card 0` fails to probe.
+  - Only `19200000 Hz` (`rx_mclk_mode_muxsel=1`, `va_mclk_mode_muxsel` untouched) is stable; root cause of `1.28×` remains in `q6afe`/ADSP clock root/source.
+- **Modem (`6080000.remoteproc`) / Wi-Fi (`ath10k_snoc`) Diagnostics (`r133`)**:
+  - `reserved-memory` in `sm6375.dtsi` + `sm6375-motorola-fogos.dts` matches `downstream_dtb.dts` byte-for-byte; `modem_a` & `modem_b` `sha256sum` identical.
+  - Even with `rmtfs -r -P`, `modem_fsc`/`modem_fsg` symlinks, `/lib/firmware/wlanmdsp.mbn` symlink, `persist/rfs/msm/mpss/*` in `/var/lib/tqftpserv/`, and `ath10k_snoc` blacklisted, `6080000.remoteproc` reaches `is now up` (`22.36s` in `loglevel=8` `pstore`), transfers `wlanmdsp.mbn` (519 blocks), then triggers a silent hardware/TrustZone reset ~2–3s later.

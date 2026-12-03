@@ -2,7 +2,7 @@
 maintainer="Fogos Porter <fogos@example.com>"
 pkgname=linux-motorola-fogos
 pkgver=6.12.16
-pkgrel=106
+pkgrel=133
 pkgdesc="Motorola Moto G34 5G (fogos) mainline LTS kernel"
 arch="aarch64"
 _carch="arm64"
@@ -50,6 +50,11 @@ source="
 	0008-drm-msm-dpu-fix-ctl-reset-timeout-and-vsync-unreg.patch
 	0009-drm-msm-aspace-start-above-1mb.patch
 	0011-power-supply-generic-adc-battery-uv-and-capacity.patch
+	0012-asoc-qcom-sm8250-skip-sdw-startup-on-mi2s.patch
+	0013-soundwire-qcom-rxmacro-sm6375-hctl-muxsel.patch
+	0014-power-supply-qcom-smb2-add-pm7250b-smb5.patch
+	0015-asoc-codecs-add-foursemi-fs1815-amp.patch
+	0016-asoc-codecs-wcd-clsh-v2-fix-state-bitmask.patch
 	ilitek_v3_mmi.tar.gz
 "
 
@@ -103,8 +108,8 @@ package() {
 }
 sha512sums="
 744b985df4c63e27e01febec41fd8dc24f1dfdaa45f12f3b044f45d457718ff3c31bf43abc8b6513d486dfea6390ad5ba342b8f8a53030dd30a90018b782b917  linux-6.12.16.tar.xz
-2ca9bf2e718d4c1e6a6a285fef1ab76c1212d07b784bdce42aea4133dc08c97e0fb2deb2423b8b87ad377870b48ca1729540ca51114d72e7a89322a37813925f  config-motorola-fogos.aarch64
-556f5548046f37e5daa9ae2da3fc9586e68639ef134c62dd665359755e2619403c7220184806b3ba6ad7ac6298a2f4864e6542780580453239aef7705105b2f5  sm6375-motorola-fogos.dts
+dc54609cc5caa8ac74f64dfc036717b14ae8bae97d0391f913cf332675c60bafe499259129cd0b779b35a3351337e923d7cb1bf0be2d1a1508324501ba4531bb  config-motorola-fogos.aarch64
+31c6dea796990fe5e714dd5d17717e2caa8e0d1c285a6b3659b7e99ddc0d10512480f7a24f3c479396fc6837127f10949ae3ca71ba1e08eb37a28c8d299b580c  sm6375-motorola-fogos.dts
 2b442575180a5005c6355d0ad4029d363b6223755d4c365b5bfd9e7806c3b89b8f0933091687e6c57bbb0e312bdf687f58b3db6a8d67d3f8c74ff7512b82697f  panel-mot-txd-ili9883c.c
 b3aec6ea47c5d8b4818040a83215c3b9a8c2a5567052d027febd94ff97812cb33759a8a5ac21714229b12c23e84b933f339aedc86bbc89521c0eecdc8579e8b1  0002-drm-panel-add-txd-ili9883c-dsi-panel.patch
 a80625b51a03234b45a8c347eff34e784345dbb816af0a9f5b1c9392963b24652a0a9901d259c31b27164bc9ee64937a0551b7c1a0c418edc2f64fdf80973732  0003-input-touchscreen-add-ilitek-v3-mmi.patch
@@ -114,5 +119,10 @@ b9ae260038a065b192e1fb4a0f63902db8035a4406d07a994612081e023f22e8ae59b18fcd14b834
 bb6a34323b95ff0a1e45dd2f05ecfb2d31071a86297a8d6c775e7f751db53e6cc7987ff55bd4c30ca4f33f3000edde4fba9bded524af5bf3e79f508ed7e9a64f  0008-drm-msm-dpu-fix-ctl-reset-timeout-and-vsync-unreg.patch
 8b3ada87521bac5872bebf5ac53605b1f888dcae2ed79c8c874558ae008416108676508b63dbb31c9c66f1f2a0ad8b151ba1c3d97643abee0d16e4a08303581e  0009-drm-msm-aspace-start-above-1mb.patch
 67034b2511d5c41b68f5474f34e371dbd4fb5e9c8c3c3de35405180604bf7e3386847e472ca35b6de08153ad0d3ddd96294dd7cbeda9f5e3e8d072d2e1d57eb3  0011-power-supply-generic-adc-battery-uv-and-capacity.patch
+f92d735c0816e1eba0713dc4601b223f5081550326753bea52d8d1f2e4bf867c003a0d31d6769521dbe2e329b5fa79f4e998462757c67f4ae756a30e6f0eb45c  0012-asoc-qcom-sm8250-skip-sdw-startup-on-mi2s.patch
+4b21f70c0cafbc9a165a64d1122221afda29defce07bb2d904d778ecae3d0b5ae9e9f6f4e96cbcb5c18471d0a22ea8611401de8ff444a4afdbf05af852403280  0013-soundwire-qcom-rxmacro-sm6375-hctl-muxsel.patch
+f5b5f67d0da8c261560655b7242ebd5432f9956d303d4403e14221c3cd5343fe3a8a0bc058d33a25650fa9efd9b53a6824b949044a0acffd0544eb050317bcaa  0014-power-supply-qcom-smb2-add-pm7250b-smb5.patch
+ea23b5bcc1fbe9732cc3e6cf41ece7d4bf2c8085c3a27f2a5bcea2016306471e26f5891bde12e28404e4826115a4c4c594fc95b9ac11f6bd3b5f6a88ad87be83  0015-asoc-codecs-add-foursemi-fs1815-amp.patch
+26ccef4852b4322c042583905bb60fee58ce3feba0d752a35956ed22aaf0be7fd6fb23fb7d4b10afaa29296e5cc68fc7eded1a270103bf4f34b3bc69040b215c  0016-asoc-codecs-wcd-clsh-v2-fix-state-bitmask.patch
 0528ed479f299a56acc0d218ed79a321c6fbffb72044dd5cf6b5bb489b72915a53191238c35695d592bdcbf6709dafa50f306951b6ead3646b8a9861e7b18a5a  ilitek_v3_mmi.tar.gz
 "

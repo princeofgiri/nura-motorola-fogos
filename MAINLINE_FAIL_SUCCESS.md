@@ -2787,6 +2787,16 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   - `vamacro` `qcom,va-mclk-mode-muxsel = <0x0a7a0000>` (`va_muxsel_val=1`, `r136`) → `swr0` `link status not disconnected` & `wcd937x` timeout `-110`.
   - `vamacro` `va_mclk_freq = 24576000` → `card 0` fails to probe.
   - Only `19200000 Hz` (`rx_mclk_mode_muxsel=1`, `va_mclk_mode_muxsel` untouched) is stable; root cause of `1.28×` remains in `q6afe`/ADSP clock root/source.
-- **Modem (`6080000.remoteproc`) / Wi-Fi (`ath10k_snoc`) Diagnostics (`r133`)**:
-  - `reserved-memory` in `sm6375.dtsi` + `sm6375-motorola-fogos.dts` matches `downstream_dtb.dts` byte-for-byte; `modem_a` & `modem_b` `sha256sum` identical.
-  - Even with `rmtfs -r -P`, `modem_fsc`/`modem_fsg` symlinks, `/lib/firmware/wlanmdsp.mbn` symlink, `persist/rfs/msm/mpss/*` in `/var/lib/tqftpserv/`, and `ath10k_snoc` blacklisted, `6080000.remoteproc` reaches `is now up` (`22.36s` in `loglevel=8` `pstore`), transfers `wlanmdsp.mbn` (519 blocks), then triggers a silent hardware/TrustZone reset ~2–3s later.
+- **Modem (`6080000.remoteproc`) & Wi-Fi (`ath10k_snoc` / WCN3990) Root Cause & Auto-Boot Fix (`r133` Rootfs) [VERIFIED]**:
+  - **Bisection Findings (`r133` + `r100_export` `/dev/sde26`)**:
+    1. `remoteproc0` (`modem.mbn`) alone or with `pd-mapper` + `rmtfs` (without `tqftpserv`) stays `running` indefinitely and registers QMI EFS/PDC/IPA services on Node `0`.
+    2. With `tqftpserv` running **without** `wlanmdsp.mbn`, `remoteproc0` **still** reset at `+1.40s` after `/readwrite/server_check.txt` (`+0.57s` after `/readonly/firmware/image/modem_pr/so/568_0_0.mbn` finished), proving `wlanmdsp.mbn` was NOT the trigger.
+    3. Hiding `/lib/firmware/modem_pr` and `/lib/firmware/image` (blocking `568_0_0.mbn`, a 752 KB Motorola RF Card / RFFE overlay binary `rfc_hwid568_fogou_apeu_dvt_ag` left behind by first-boot `/etc/init.d/modemmanager` `start_pre()` from `r100_export`) immediately eliminated the TrustZone/hardware reset: `remoteproc0` reached `[15.40s] is now up` and stayed `running` even WITH `wlanmdsp.mbn` loaded (`ATH10k WLAN firmware service` `69` live on Node `0` port `114`, plus all 30+ QMI services).
+  - **DO NOT REPEAT**: Re-exposing `/lib/firmware/modem_pr` (`568_0_0.mbn`) or `/lib/firmware/image` via `tqftpserv` before SM6375 RF Front-End/XPU regulators & clocks are supported triggers an immediate TrustZone/hardware reset ~0.57s after `568_0_0.mbn` transfers.
+  - **Fix Applied on Device (`/dev/sde26`, synced & reboot-verified)**:
+    - Isolated `/lib/firmware/modem_pr` → `/lib/firmware/modem_pr.disabled-rfc` and `/lib/firmware/image` → `/lib/firmware/image.disabled-rfc` (keeping `/lib/firmware/wlanmdsp.mbn`, `/lib/firmware/ath10k/WCN3990/hw1.0/*`, and `/lib/firmware/*.jsn` intact).
+    - Added `/etc/local.d/15-wifi-modem.start` (`0755`) to create `modem_fsg`/`modem_fsc`/`modem_fs1`/`modem_fs2` symlinks in `/dev/disk/by-partlabel/`, ensure non-empty `.jsn` files and `.disabled-rfc` guard, start `tqftpserv`, `pd-mapper`, and `rmtfs`, wait for `remoteproc0 = running` and QMI service `69`, then `modprobe ath10k_snoc`, apply cmdline `wifimacaddr`, bring `wlan0` up, and trigger `nmcli dev wifi rescan`.
+  - **Cold Reboot Verification [Verified]**:
+    - Both `6080000.remoteproc` (modem) and `a400000.remoteproc` (ADSP audio) stay `running` past boot (`07:00:52`, zero reset).
+    - `ath10k_snoc c800000.wifi` completes QMI handshake (`WLAN.HL.3.3.2-00501-QCAHLSWMTPLZ-1.48505.7`, `wcn3990 hw1.0`), `wlan0` comes UP, and `nmcli dev wifi list` scans 2.4 GHz + 5 GHz APs (14+ networks up to 100% / `1170 Mbit/s`).
+    - Audio (`alsa_output.platform-sound.HiFi__Speaker__sink` + `paplay`) and charging (`POWER_SUPPLY_STATUS=Charging`, 92%) remain functional concurrently.

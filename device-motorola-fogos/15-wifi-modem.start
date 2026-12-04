@@ -25,8 +25,17 @@
     fi
 
     # Guard against 568_0_0.mbn RFC overlay until SM6375 RFFE/XPU is supported
-    [ -e /lib/firmware/modem_pr ] && [ ! -e /lib/firmware/modem_pr.disabled-rfc ] && mv /lib/firmware/modem_pr /lib/firmware/modem_pr.disabled-rfc 2>/dev/null || true
-    [ -e /lib/firmware/image ] && [ ! -e /lib/firmware/image.disabled-rfc ] && mv /lib/firmware/image /lib/firmware/image.disabled-rfc 2>/dev/null || true
+    for p in /lib/firmware/modem_pr /lib/firmware/image /var/lib/tqftpserv/modem_pr /var/lib/tqftpserv/image; do
+        if [ -L "$p" ]; then
+            rm -f "$p" 2>/dev/null || true
+        elif [ -e "$p" ]; then
+            [ -e "${p}.disabled-rfc" ] || mv "$p" "${p}.disabled-rfc" 2>/dev/null || true
+        fi
+    done
+
+    # Load IPA before rmtfs boots remoteproc0 so IPA sees QCOM_SSR_BEFORE_POWERUP
+    # and /run/msm-firmware-loader/target/ipa_fws.* is already mounted
+    modprobe ipa 2>/dev/null || true
 
     rc-service tqftpserv start >/dev/null 2>&1 || true
     rc-service pd-mapper start >/dev/null 2>&1 || true
@@ -59,5 +68,18 @@
         ip link set dev wlan0 up 2>/dev/null || true
         nmcli radio wifi on 2>/dev/null || true
         nmcli dev wifi rescan 2>/dev/null || true
+    fi
+
+    # Wait for IPA rmnet_ipa0 and ensure shimmed ModemManager sees it
+    for i in $(seq 1 20); do
+        [ -d /sys/class/net/rmnet_ipa0 ] && break
+        sleep 0.5
+    done
+    if [ -d /sys/class/net/rmnet_ipa0 ]; then
+        mkdir -p /tmp/mm_qmapmux_sysfs
+        ln -sf "$(readlink -f /sys/class/net/rmnet_ipa0)" /tmp/mm_qmapmux_sysfs/lower_rmnet_ipa0 2>/dev/null || true
+        [ -x /usr/bin/rmnet-setup ] && /usr/bin/rmnet-setup rmnet_ipa0 2>/dev/null || true
+        ip link set dev rmnet_ipa0 up 2>/dev/null || true
+        mmcli -S >/dev/null 2>&1 || true
     fi
 ) </dev/null >/var/log/wifi-modem.log 2>&1 &

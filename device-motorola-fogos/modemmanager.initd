@@ -31,26 +31,24 @@ start_pre() {
     mountpoint -q /readonly/vendor/fsg || mount --bind /mnt/fsg /readonly/vendor/fsg 2>/dev/null || true
     mountpoint -q /lib/firmware/fsg || mount --bind /mnt/fsg /lib/firmware/fsg 2>/dev/null || true
 
-    # 2. Setup firmware links
+    # 2. Keep firmware .jsn files available without exposing modem_pr/568_0_0.mbn RFC
     MODEM_DIR="/run/msm-firmware-loader/mnt/modem${SLOT}"
     [ -d "$MODEM_DIR/image" ] || MODEM_DIR=$(ls -d /run/msm-firmware-loader/mnt/modem_* 2>/dev/null | head -n1)
 
     if [ -n "$MODEM_DIR" ] && [ -d "$MODEM_DIR/image" ]; then
-        mkdir -p /firmware /readonly/firmware /readonly/vendor/firmware_mnt /var/lib/tqftpserv
-        ln -sfn "$MODEM_DIR/image" /firmware/image
-        ln -sfn "$MODEM_DIR/image" /readonly/firmware/image
-        ln -sfn "$MODEM_DIR/image" /readonly/vendor/firmware_mnt/image
-        ln -sfn "$MODEM_DIR/image" /lib/firmware/image
-        ln -sfn "$MODEM_DIR/image/modem_pr" /lib/firmware/modem_pr
-        ln -sfn "$MODEM_DIR/image" /var/lib/tqftpserv/image
-        ln -sfn "$MODEM_DIR/image/modem_pr" /var/lib/tqftpserv/modem_pr
-        cp -n "$MODEM_DIR/image"/*.jsn /lib/firmware/ 2>/dev/null || true
+        mkdir -p /var/lib/tqftpserv
+        for f in "$MODEM_DIR/image"/*.jsn; do
+            [ -e "$f" ] || continue
+            b=$(basename "$f")
+            [ -s "/lib/firmware/$b" ] || cp -f "$f" "/lib/firmware/$b" 2>/dev/null || true
+        done
         ln -sf /lib/firmware/wlanmdsp.mbn /var/lib/tqftpserv/ 2>/dev/null || true
     fi
 
     # 3. Setup ModemManager IPA sysfs link
     mkdir -p /tmp/mm_qmapmux_sysfs
-    ln -sf /sys/devices/virtual/net/rmnet_ipa0 /tmp/mm_qmapmux_sysfs/lower_rmnet_ipa0 2>/dev/null || true
+    IPA_SYSFS=$(readlink -f /sys/class/net/rmnet_ipa0 2>/dev/null || echo /sys/devices/platform/soc@0/5840000.ipa/net/rmnet_ipa0)
+    ln -sf "$IPA_SYSFS" /tmp/mm_qmapmux_sysfs/lower_rmnet_ipa0 2>/dev/null || true
 
     return 0
 }

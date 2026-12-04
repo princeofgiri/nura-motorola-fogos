@@ -2836,3 +2836,13 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   4. **Verifikasi Pasca-Reboot**:
      - Saat boot sebelum Wi-Fi tersambung: `swclock` langsung memulihkan tanggal ke waktu shutdown terakhir (`Fri Dec 4 10:00:23 WIB 2026`, tidak kembali ke 1970).
      - Setelah `wlan0` terhubung ke `Galadriel`: `20-chronyd` memicu sinkronisasi NTP -> `Fri Dec 4 10:08:03 WIB 2026` (`^*`, `-417us`), dengan IPA (`rmnet_ipa0`), `ModemManager` (`/org/freedesktop/ModemManager1/Modem/0`), dan Wi-Fi tetap aktif.
+
+## Log 89: `qbootctl` A/B Slot Marker & Uji Eksperimen Regulator RF untuk `568_0_0.mbn`
+- **`qbootctl` Permanen di Rootfs (`/dev/sde26`) [VERIFIED]**:
+  - Menginstall `qbootctl` (`0.2.2-r1`) + `qbootctl-openrc` dan menambahkan ke runlevel `default` (`rc-update add qbootctl default`), sehingga tiap boot otomatis menandai `SLOT _b: Active: 1, Successful: 1, Bootable: 1` (mencegah `slot-retry-count:b` turun ke `0` dan pindah ke recovery slot `_a`).
+- **Tes Kontrol `568_0_0.mbn` + Log `tqftpserv -d` [VERIFIED]**:
+  - Dengan `ipa` sudah aktif, memaparkan `/lib/firmware/modem_pr` + `/lib/firmware/image` sementara dan menjalankan `tqftpserv -d` + `echo start > /sys/class/remoteproc/remoteproc0/state` tetap memicu **instant hardware watchdog reset** (`androidboot.bootreason=watchdog`, tanpa kernel oops di `pstore`), tepat setelah transfer `/readonly/firmware/image/modem_pr/so/568_0_0.mbn` dan `wlanmdsp.mbn` selesai.
+- **Uji Hipotesis Regulator RF (`scratch/rf-test/boot-r137-rf-reg-test.img`) [FAILED — FALSIFIED]**:
+  - Membandingkan `sm6375-motorola-fogos.dts` vs `downstream_dtb.dts` dan `sm6375-sony-xperia-murray-pdx225.dts`, ditemukan 5 perbedaan regulator PMIC: `pm6125_l17` (`VDD_LPI_MX`), `pm6125_l18` (`0.83–0.92V` vs `1.1–1.3V`), `pm6125_l12` (`1.8V` `always-on`), `pm6125_l8`/`l13` (`proxy-consumer-enable`), serta rail transceiver RF `pmr735a_l1..l6` yang semuanya dimatikan oleh `regulator_disable_unused()`.
+  - Uji `fastboot boot scratch/rf-test/boot-r137-rf-reg-test.img` mengonfirmasi seluruh rail tersebut `enabled` (`l12=1.8V`, `l13=1.8V`, `l18=0.83V`, `l8=1.2V`, `pmr735a_l1..l6` enabled, `l17` omitted), namun saat `568_0_0.mbn` di-load **masih tetap memicu `androidboot.bootreason=watchdog`**.
+  - **Kesimpulan**: Mengaktifkan `pm6125_l8/l12/l13/l18` + `pmr735a_l1..l6` dan meng-omit `pm6125_l17` **tidak cukup** mencegah reset `568_0_0.mbn` (penyebab tersisa yang belum diuji antara lain: `pmr735a_s1` yang di-pin `0.9V` padahal di downstream `S1E_LEVEL` = `VDD_MX`, `pm6125_s5/s6/s7` yang masih `disabled`, clock `rpmcc` RF/LN_BB, atau RFFE/XPU/TZ/QMI `memshare`). Sistem pulih bersih kembali ke `boot_b` (`r137`, Wi-Fi `Galadriel`, `ipa` `rmnet_ipa0`, `ModemManager`, `swclock` + `chronyd`).

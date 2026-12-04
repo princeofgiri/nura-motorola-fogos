@@ -1,0 +1,63 @@
+#!/bin/sh
+(
+    SLOT=$(grep -o 'androidboot.slot_suffix=_[ab]' /proc/cmdline 2>/dev/null | cut -d= -f2)
+    [ -z "$SLOT" ] && SLOT="_b"
+
+    # Ensure partlabel symlinks exist for rmtfs (modemst1/2, fsc, fsg)
+    FSG_DEV="/dev/disk/by-partlabel/fsg${SLOT}"
+    [ -e "$FSG_DEV" ] || FSG_DEV="/dev/disk/by-partlabel/fsg_b"
+    [ -e "$FSG_DEV" ] || FSG_DEV="/dev/disk/by-partlabel/fsg_a"
+    FSG_TGT=$(readlink "$FSG_DEV" 2>/dev/null)
+    [ -n "$FSG_TGT" ] && ln -sf "$FSG_TGT" /dev/disk/by-partlabel/modem_fsg 2>/dev/null || true
+    ln -sf ../../sde14 /dev/disk/by-partlabel/modem_fsc 2>/dev/null || true
+    ln -sf ../../sde12 /dev/disk/by-partlabel/modem_fs1 2>/dev/null || true
+    ln -sf ../../sde13 /dev/disk/by-partlabel/modem_fs2 2>/dev/null || true
+
+    # Copy non-empty .jsn service registry files only if missing or zero-byte
+    MODEM_DIR="/run/msm-firmware-loader/mnt/modem${SLOT}"
+    [ -d "$MODEM_DIR/image" ] || MODEM_DIR=$(ls -d /run/msm-firmware-loader/mnt/modem_* 2>/dev/null | head -n1)
+    if [ -d "$MODEM_DIR/image" ]; then
+        for f in "$MODEM_DIR/image"/*.jsn; do
+            [ -e "$f" ] || continue
+            b=$(basename "$f")
+            [ -s "/lib/firmware/$b" ] || cp -f "$f" "/lib/firmware/$b" 2>/dev/null || true
+        done
+    fi
+
+    # Guard against 568_0_0.mbn RFC overlay until SM6375 RFFE/XPU is supported
+    [ -e /lib/firmware/modem_pr ] && [ ! -e /lib/firmware/modem_pr.disabled-rfc ] && mv /lib/firmware/modem_pr /lib/firmware/modem_pr.disabled-rfc 2>/dev/null || true
+    [ -e /lib/firmware/image ] && [ ! -e /lib/firmware/image.disabled-rfc ] && mv /lib/firmware/image /lib/firmware/image.disabled-rfc 2>/dev/null || true
+
+    rc-service tqftpserv start >/dev/null 2>&1 || true
+    rc-service pd-mapper start >/dev/null 2>&1 || true
+    rc-service rmtfs start >/dev/null 2>&1 || true
+
+    for i in $(seq 1 30); do
+        [ "$(cat /sys/class/remoteproc/remoteproc0/state 2>/dev/null)" = "running" ] && break
+        sleep 0.5
+    done
+
+    for i in $(seq 1 20); do
+        qrtr-lookup 2>/dev/null | grep -qE '^[[:space:]]*69[[:space:]]+' && break
+        sleep 0.5
+    done
+
+    modprobe ath10k_snoc 2>/dev/null || true
+
+    for i in $(seq 1 20); do
+        [ -d /sys/class/net/wlan0 ] && break
+        sleep 0.5
+    done
+
+    if [ -d /sys/class/net/wlan0 ]; then
+        MAC=$(grep -oE '(androidboot\.)?wifimacaddr=[^, ]+' /proc/cmdline 2>/dev/null | head -n1 | cut -d= -f2)
+        if [ -n "$MAC" ]; then
+            ip link set dev wlan0 down 2>/dev/null || true
+            ip link set dev wlan0 address "$MAC" 2>/dev/null || true
+        fi
+        rfkill unblock wifi 2>/dev/null || true
+        ip link set dev wlan0 up 2>/dev/null || true
+        nmcli radio wifi on 2>/dev/null || true
+        nmcli dev wifi rescan 2>/dev/null || true
+    fi
+) </dev/null >/var/log/wifi-modem.log 2>&1 &

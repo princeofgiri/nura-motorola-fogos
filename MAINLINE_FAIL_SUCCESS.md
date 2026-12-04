@@ -2800,3 +2800,4 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
     - Both `6080000.remoteproc` (modem) and `a400000.remoteproc` (ADSP audio) stay `running` past boot (`07:00:52`, zero reset).
     - `ath10k_snoc c800000.wifi` completes QMI handshake (`WLAN.HL.3.3.2-00501-QCAHLSWMTPLZ-1.48505.7`, `wcn3990 hw1.0`), `wlan0` comes UP, and `nmcli dev wifi list` scans 2.4 GHz + 5 GHz APs (14+ networks up to 100% / `1170 Mbit/s`).
     - Audio (`alsa_output.platform-sound.HiFi__Speaker__sink` + `paplay`) and charging (`POWER_SUPPLY_STATUS=Charging`, 92%) remain functional concurrently.
+    - **WPA2 & Internet Verification (`up 48 min`, zero reset)**: `nmcli dev wifi connect` associated on 5 GHz (`Galadriel`, BSSID `4a:22:54:0a:51:b7`), obtained DHCP IPv4 (`192.168.68.53/22`), and verified internet + DNS (`1.1.1.1` 3/3 `21.4–32.0 ms`, `google.com` 2/2 `18.1–29.4 ms`, 0% loss). Mirrored startup script to `device-motorola-fogos/15-wifi-modem.start`.

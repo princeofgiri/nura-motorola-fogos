@@ -2820,3 +2820,19 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
 - **Remaining Cellular Radio Blocker (`Mode: 'offline'`, `Bands: 'none'`) [VERIFIED]**:
   - While IPA (`rmnet_ipa0`), QMI, UIM/SIM (`Application state: 'ready'`), PDC (`TELKOMSEL_IDN`), and `ModemManager`/`NetworkManager` detection all work, baseband QMI DMS remains `Mode: 'offline'` with `Bands: 'none'`, `--dms-set-operating-mode=online` fails (`QMI protocol error (52): 'DeviceNotReady'`), and `mmcli -m 0 --3gpp-scan` fails (`QMI error 25: DeviceUnsupported`).
   - Cause: `568_0_0.mbn` (`rfc_hwid568_fogou_apeu_dvt_ag`, holding all GSM/WCDMA/LTE/NR5G band and antenna tables) is still blocked by `.disabled-rfc` because exposing it via `tqftpserv` triggers a TrustZone/hardware reset `+0.57s` after TFTP download. (Note: `downstream_dtb.dts` marks `pm6125_l12` `regulator-always-on` at `1.8 V` vs `disabled` at `1.62 V` in mainline DT, untested `[Guess]` for RFC bring-up.)
+
+## Log 88: Fix Jam & Tanggal Tidak Sinkron (`chronyd` + `swclock`) & Kegagalan Hardware `&pm6125_rtc` (`r138` Watchdog)
+- **Akar Masalah Awal [VERIFIED]**:
+  1. `chronyd` ada di `/etc/runlevels/default.bak/chronyd` (tidak berjalan), dan jika dijalankan terlalu awal sebelum `wlan0` terkoneksi, `pool pool.ntp.org iburst` gagal resolve DNS sehingga `chronyc sources` tetap kosong.
+  2. `&pm6125_rtc` (`rtc@6000`) berstatus `disabled` di `sm6375-motorola-fogos.dts`, sehingga `/dev/rtc0` tidak ada dan `swclock-offset-boot`/`shutdown` selalu skip (`Jan 1 07:00 WIB 1970`).
+  3. OpenRC menggunakan `osclock` (stub `return 0`) bukan `swclock`.
+- **Eksperimen `&pm6125_rtc { status = "okay"; }` (`r138`, `#139-postmarketOS`) [FAILED — DO NOT REPEAT]**:
+  - Membuild `linux-motorola-fogos-6.12.16-r138.apk` dengan `&pm6125_rtc { status = "okay"; };` dan menguji via `fastboot boot scratch/boot-r138.img` menyebabkan **watchdog reset saat early boot** (`androidboot.bootreason=watchdog`, tanpa `/sys/fs/pstore/`) sehingga bootloader mereset ke fallback `boot_b` (`#138-postmarketOS`). Akibat hitungan gagal boot ini + beberapa reboot dengan `slot-successful:b: no`, `slot-retry-count:b` sempat habis menjadi `0` dan pindah ke `current-slot: a` (Symbiot recovery), lalu dipulihkan dengan `fastboot set_active b`.
+  - Di-revert di DTS/`APKBUILD`/`pmaports` & device (`apk add --allow-untrusted ...r137.apk`, `0018` sha512sum disinkronkan di `APKBUILD`).
+- **Solusi Aktif & Verifikasi Cold Boot (`/dev/sde26`) [VERIFIED]**:
+  1. Mengaktifkan `chronyd` ke runlevel `default` (`rc-update add chronyd default`).
+  2. Menambahkan `/etc/NetworkManager/dispatcher.d/20-chronyd` (`0755`) untuk me-restart `chronyd` setiap interface non-`lo`/non-`usb0` (`wlan0`) naik sehingga `pool.ntp.org` langsung resolve setelah Wi-Fi terhubung.
+  3. Mengganti `osclock` dengan OpenRC `swclock` (`rc-update del osclock boot && rc-update add swclock boot`) agar waktu shutdown terakhir disimpan di `/var/lib/misc/openrc-shutdowntime` dan dipulihkan saat boot offline (tanpa membutuhkan `/dev/rtc0` maupun akses SPMI RTC).
+  4. **Verifikasi Pasca-Reboot**:
+     - Saat boot sebelum Wi-Fi tersambung: `swclock` langsung memulihkan tanggal ke waktu shutdown terakhir (`Fri Dec 4 10:00:23 WIB 2026`, tidak kembali ke 1970).
+     - Setelah `wlan0` terhubung ke `Galadriel`: `20-chronyd` memicu sinkronisasi NTP -> `Fri Dec 4 10:08:03 WIB 2026` (`^*`, `-417us`), dengan IPA (`rmnet_ipa0`), `ModemManager` (`/org/freedesktop/ModemManager1/Modem/0`), dan Wi-Fi tetap aktif.

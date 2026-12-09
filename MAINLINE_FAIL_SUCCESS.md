@@ -3398,3 +3398,22 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   - Hanya 1 proses `/usr/bin/pulseaudio --start --log-target=syslog` (`PID 3993`) berjalan tanpa symlink `/tmp/pulse-*`.
   - `pactl info` & `pactl list short sinks`: `Default Sample Specification: s16le 2ch 48000Hz`, `alsa_output.platform-sound.HiFi__Speaker__sink` aktif; seluruh klien (`callaudiod`, `plasmashell`, `kded6`, `pactl`) otomatis tersambung saat boot dengan 0 error timeout di `/home/symbiot/.local/state/tinydm.log`.
   - User mengonfirmasi suara speaker fisik terdengar normal, dan `paplay -v /tmp/beep.wav` selesai bersih (`Time: 0.501 sec; Playback stream drained.`).
+
+### Log 127 — Fix Ikon Status Bar `InternetIndicator.qml` (Sembunyi Saat Wi-Fi Mati & Lencana `5G`/`LTE` EN-DC) + Pemulihan Sesi Wi-Fi Settings [2026-12-09]
+- **Akar Masalah #1 — Ikon Wi-Fi/Offline Tetap Tampil di Status Bar (`[VERIFIED]`)**:
+  - Ketika Wi-Fi sudah dimatikan (`nmcli radio wifi: disabled`, `rfkill0 Soft blocked: yes`, `wlan0 state DOWN`, `WirelessEnabled=false`) dan data seluler juga nonaktif, `/usr/lib/qt6/qml/org/kde/plasma/private/mobileshell/InternetIndicator.qml` tetap merender fallback `PlasmaNM.ConnectionIcon` (`network-wireless-disconnected` / `network-unavailable`) karena root `Item { id: connectionIcon }` belum memiliki kondisi `visible:` untuk bersembunyi saat offline.
+- **Akar Masalah #2 — Lencana `4G`/`5G` Paket Data Tidak Muncul (`[VERIFIED]`)**:
+  - Ketika `by.U` (`qrtr0`) aktif, `ModemManager1` melaporkan `AccessTechnologies = 49152` (`0xC000` = `LTE | 5GNR` EN-DC bersamaan).
+  - Pembongkaran `/usr/lib/libplasmanm_internal.so` (`0x61600..0x617d0`) membuktikan `ConnectionIcon` memeriksa `accessTechnologies()` memakai perbandingan persis (`== 0x4000` untuk `-lte`, `== 0x8000` untuk `-5g`), bukan bitmask, sehingga `0xC000` jatuh ke fallback `0x78440` (`"network-mobile-%1"`, tanpa suffix `-lte`/`-5g`).
+- **Akar Masalah #3 — Gagal Kontrol Wi-Fi / APN (`Not authorized`) (`[VERIFIED]`)**:
+  - Restart `plasmashell` melalui SSH atau `rc-service tinydm restart` sebelumnya memindahkan/menyisakan proses di luar sesi `seat0` aktif (`0::/c27`, `PID 7910` lama bertabrakan dengan `PID 13387` di `0::/c33`), memicu ping-pong `wireless-enabled` di `/var/log/logbookd.db` (`seq 419152..419220`) serta memacetkan `wpa_supplicant` (`PID 4415`) di `rtnetlink_rcv_msg`.
+- **Perbaikan di Perangkat (`/dev/sde26`, Disetujui User via Rule 9) (`[VERIFIED]`)**:
+  - Backup `/usr/lib/qt6/qml/org/kde/plasma/private/mobileshell/InternetIndicator.qml.bak.20261209` dan `.bak2.20261209` dibuat sebelum modifikasi.
+  - Pada `/usr/lib/qt6/qml/org/kde/plasma/private/mobileshell/InternetIndicator.qml`:
+    1. Menambahkan `visible: connectingIndicator.visible || (icon.length > 0 && icon !== "network-unavailable" && icon !== "network-wireless-disconnected" && icon !== "network-wired-disconnected")` pada root `Item { id: connectionIcon }`.
+    2. Menambahkan `Cellular.CellularModemList` (`org.kde.plasma.networkmanagement.cellular`) dan properti `mobileTechSuffix` (`accessTechnologies`: `"5GNR"` → `-5g`, `"LTE"` → `-lte`, `"HSPA+"`/`"HSPA"` → `-hspa`, `"UMTS"` → `-umts`, `"EDGE"` → `-edge`, `"GPRS"` → `-gprs`) untuk melengkapi `baseIcon` ketika `ConnectionIcon` mengembalikan `"network-mobile-<angka>"` polos.
+  - Melakukan cold `reboot` penuh untuk membersihkan proses sesi lama dan mereset `wpa_supplicant`.
+- **Verifikasi Pasca Cold Reboot (`[VERIFIED]`)**:
+  - `plasmashell` (`PID 3907`) berjalan tunggal di `cgroup=0::/c1` (`seat0` aktif) dengan `WIFI_RC=0` dan `NET_RC=0`, `wpa_supplicant` (`PID 4421`) normal, `wlan0` terhubung (`Galadriel`), modem `qrtr0` siap, audio `pulseaudio` (`PID 3923`, `48000Hz`) sehat, dan zero QML error di `/home/symbiot/.local/state/tinydm.log`.
+  - User mengonfirmasi langsung di layar bahwa tanda `4G`/`5G` paket data sudah muncul dan kontrol jaringan bekerja.
+  - Catatan UI Plasma Mobile: dropdown `kcm_cellular_network.so` (`libplasmanm_cellular.so`) hanya menyediakan label `4G/3G/2G`, `3G/2G`, `Only 4G/3G/2G`, dan `Any`; mode modem bawaan (`allowed: 2g, 3g, 4g, 5g; preferred: 5g`, `Acquisition order preference: '5gnr, lte, umts, gsm'`) sudah aktif di balik label `Any`.

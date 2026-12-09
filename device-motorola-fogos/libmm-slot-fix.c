@@ -362,8 +362,15 @@ gboolean g_file_get_contents(const gchar *filename,
             return TRUE;
         }
         if (strstr(filename, "rx_endpoint_id")) {
-            fprintf(stderr, "[libmm-slot-fix] Intercepted g_file_get_contents('%s') -> 14\n", filename);
-            if (contents) *contents = g_strdup("14\n");
+            gboolean ok = real_func ? real_func(filename, contents, length, error) : FALSE;
+            if (ok && contents && *contents) {
+                fprintf(stderr, "[libmm-slot-fix] Pass-through g_file_get_contents('%s') -> %s", filename, *contents);
+                return TRUE;
+            }
+            fprintf(stderr, "[libmm-slot-fix] Fallback g_file_get_contents('%s') -> 16\n", filename);
+            if (error && *error)
+                g_clear_error(error);
+            if (contents) *contents = g_strdup("16\n");
             if (length) *length = 3;
             return TRUE;
         }

@@ -3464,3 +3464,36 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   3. BT: `bluetoothctl show`, `bluetoothctl scan on`; cek `dmesg | grep -iE 'qca|hci|bluetooth'`. Fokus A2DP (SCO/SLIM_7 tidak didukung mainline).
 - **Rollback**: rebuild DTB dari `git show HEAD:kernel/sm6375-motorola-fogos.dts`, jalankan `scripts/build-bootimg.sh`, lalu flash `boot_b` via fastboot fisik.
 - **Catatan**: perubahan DTS ini belum di-commit karena menunggu verifikasi flash; jangan commit massal file fase 1/2 yang masih unrelated.
+
+## Log 130 — Capture Mic Internal (S16-only) + Bluetooth WCN3990/A2DP + Pemulihan Slot b [VERIFIED]
+- **Status**: DTS/UCM/patch capture dan Bluetooth sudah di-flash ke `boot_b`, boot normal, dan diverifikasi pasca-reboot. Pairing/A2DP end-to-end masih menunggu perangkat audio Bluetooth.
+- **Akar Masalah Capture 24-bit (`[VERIFIED]`)**:
+  - Q6ASM DSP menulis sample capture 24-bit left-justified dalam word 32-bit; ALSA `S24_LE` menganggap 24 bit berada di bit rendah, sehingga PipeWire (negosiasi `S24_LE`) menerima sample korup/tergeser.
+  - Full-duplex pada PCM/FE yang sama gagal (`q6asm: Audio Client already active`), sehingga capture dipisah ke FE `MultiMedia2` (`hw:0,1`) dan playback tetap `MultiMedia1` (`hw:0,0`).
+  - Route capture harus berada di `SectionVerb.EnableSequence` UCM; menaruhnya hanya di device sequence tidak cukup untuk mengaktifkan FE→BE.
+- **Perbaikan (`[VERIFIED]`)**:
+  - Patch `kernel/patches/0040-asoc-qcom-q6asm-capture-s16-only.patch`: capture hanya mengiklankan `SNDRV_PCM_FMTBIT_S16_LE`; DSP menangani 16-bit dengan benar.
+  - Module `q6asm-dai.ko.zst` dibangun dari source terpatch dan dipasang ke rootfs; sha256 `38e0de00828852e3b81b2a04242aa23553a5c46a95d8ad1ee6f6225f45cc94d5`.
+  - `device/alsa/ucm2/Qualcomm/sm8250/HiFi-fogos.conf`: device `Mic` memakai `CapturePCM "hw:${CardId},1"`, `CaptureChannels 1`, route `TX DEC0 MUX=SWR_MIC`, `TX SMIC MUX0=ADC0`, `TX_AIF1_CAP Mixer DEC0=1`, `ADC1_MIXER Switch=1`, `ADC1 Switch=1`, `ADC1 Volume=10`.
+  - Hanya ADC1/ADC2 yang di-route; WCD9370 tidak memiliki ADC3.
+- **Verifikasi ALSA + PipeWire (`[VERIFIED]`)**:
+  - `arecord -D hw:0,1 --dump-hw-params` hanya menawarkan `FORMAT: S16_LE`, `SAMPLE_BITS: 16`, `CHANNELS: [1 4]`, `RATE: [8000 48000]`.
+  - Capture langsung S16 bersih; tone 1 kHz kuat dan hanya kanal 0 berisi sinyal.
+  - Source PipeWire `alsa_input.platform-sound.HiFi__Mic__source` menjadi `s16le 1ch 48000Hz`.
+  - Rekaman PipeWire 3,883 s: fundamental 1 kHz dominan, RMS ~1898, peak ~3040, tanpa clipping/DC offset.
+  - Setelah reboot dan flash DTB baru, source tetap `s16le 1ch 48000Hz`; playback tone dan rekaman mic bersih.
+- **Bluetooth WCN3990 (`[VERIFIED]`)**:
+  - DTS: alias `serial1 = &uart1`, node `bluetooth` compatible `qcom,wcn3990-bt` dengan supply `pm6125_l9/l16/l2/l23`, `swctrl-gpios=<&tlmm 69>`, `max-speed=<3200000>`, dan `local-bd-address=[39 90 21 74 07 00]`.
+  - Firmware stock diambil dari partisi `bluetooth_a`/`bluetooth_b` (kedua slot identik), bukan firmware generik rootfs: `crbtfw21.tlv` 226.988 B sha256 `c7c3d29da3bb141e81528f8dad9d283c56262c9e7a272249633d59946474876a`; `crnv21.bin` 4.837 B sha256 `4235524dcccfa7b25a55a662c4f2b2b2354c4c72cc5c20ee20d2d5367d914a95`.
+  - NVM stock berisi BD address `00 07 74 21 90 39` (tampil `39:90:21:74:07:00`), cocok dengan controller; NVM generik rootfs berisi `00 07 64 21 90 39` dan membuat controller unconfigured.
+  - `hci0` probe, firmware QCA ter-download, `bluetoothd` bluez 5.88 aktif, controller powered; UUID A2DP Audio Source/Sink aktif.
+  - `bluetoothctl scan on` menemukan `Galaxy Fit3 (2E96)`, `OMOWAY260512020600`, dan perangkat lain.
+  - Internet HP untuk `zypper` diberikan sementara lewat NAT host (`172.16.42.2` → `wlp3s0`).
+- **Insiden Slot a & Pemulihan (`[VERIFIED]`)**:
+  - Setelah beberapa boot Linux, ABL menganggap slot `b` gagal dan berpindah ke slot `a` (Android recovery), sehingga SSH/`fastboot devices` sempat mati.
+  - Pemulihan dilakukan dengan fastboot fisik: flash ulang `output/boot.img` ke `boot_b`, `fastboot --set-active=b`, lalu reboot.
+  - Penulisan berikutnya dilakukan langsung dari Linux via `dd` ke `/dev/disk/by-partlabel/boot_b`; read-back sha256 cocok. `output/boot.img` final 25.825.280 B sha256 `c89069d78ef149df643c9662bb518195bfe269a4bc13bbcca08e90a1ecf63be0`.
+  - Jangan memakai `sudo reboot bootloader` dari Linux; jika ABL kembali ke slot a, gunakan fastboot fisik + `--set-active=b`.
+- **Pending**:
+  - Uji pairing, trust, connect, dan playback A2DP ke speaker/headset Bluetooth nyata; SCO/HFP tidak didukung mainline.
+  - Firmware BT stock sebaiknya disimpan ke source/rootfs project agar build berikutnya tidak memakai firmware generik.

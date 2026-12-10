@@ -3491,6 +3491,7 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   - **A2DP end-to-end (`[VERIFIED]`)**: headset `MINISO-CH510` (`41:42:9A:ED:7E:78`, class `0x00240404`, icon `audio-headset`) berhasil `pair`, `trust`, dan `connect`; UUID `Audio Sink` aktif.
   - PipeWire membuat card `bluez_card.41_42_9A_ED_7E_78` dengan profil aktif `a2dp-sink` (codec **AAC**) dan sink `bluez_output.41_42_9A_ED_7E_78.1` (`s16le 2ch 48000Hz`).
   - `paplay --device=bluez_output.41_42_9A_ED_7E_78.1 /tmp/tone1k.wav` selesai `play_rc=0`; user mengonfirmasi tone 1 kHz terdengar jelas di headset.
+  - User juga mengonfirmasi playback manual (musik) melalui headset Bluetooth berjalan normal.
   - Internet HP untuk `zypper` diberikan sementara lewat NAT host (`172.16.42.2` → `wlp3s0`).
 - **Insiden Slot a & Pemulihan (`[VERIFIED]`)**:
   - Setelah beberapa boot Linux, ABL menganggap slot `b` gagal dan berpindah ke slot `a` (Android recovery), sehingga SSH/`fastboot devices` sempat mati.

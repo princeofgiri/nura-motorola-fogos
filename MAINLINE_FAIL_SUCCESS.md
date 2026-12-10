@@ -3465,8 +3465,8 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
 - **Rollback**: rebuild DTB dari `git show HEAD:kernel/sm6375-motorola-fogos.dts`, jalankan `scripts/build-bootimg.sh`, lalu flash `boot_b` via fastboot fisik.
 - **Catatan**: perubahan DTS ini belum di-commit karena menunggu verifikasi flash; jangan commit massal file fase 1/2 yang masih unrelated.
 
-## Log 130 — Capture Mic Internal (S16-only) + Bluetooth WCN3990/A2DP + Pemulihan Slot b [VERIFIED]
-- **Status**: DTS/UCM/patch capture dan Bluetooth sudah di-flash ke `boot_b`, boot normal, dan diverifikasi pasca-reboot. Pairing/A2DP end-to-end masih menunggu perangkat audio Bluetooth.
+## Log 130 — Capture Mic Internal (S16-only) + Bluetooth WCN3990/A2DP Terverifikasi + Pemulihan Slot b [VERIFIED]
+- **Status**: DTS/UCM/patch capture dan Bluetooth sudah di-flash ke `boot_b`, boot normal, dan diverifikasi pasca-reboot. Pairing/A2DP end-to-end juga sudah diuji dengan headset MINISO CH510 (A2DP AAC).
 - **Akar Masalah Capture 24-bit (`[VERIFIED]`)**:
   - Q6ASM DSP menulis sample capture 24-bit left-justified dalam word 32-bit; ALSA `S24_LE` menganggap 24 bit berada di bit rendah, sehingga PipeWire (negosiasi `S24_LE`) menerima sample korup/tergeser.
   - Full-duplex pada PCM/FE yang sama gagal (`q6asm: Audio Client already active`), sehingga capture dipisah ke FE `MultiMedia2` (`hw:0,1`) dan playback tetap `MultiMedia1` (`hw:0,0`).
@@ -3488,6 +3488,9 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   - NVM stock berisi BD address `00 07 74 21 90 39` (tampil `39:90:21:74:07:00`), cocok dengan controller; NVM generik rootfs berisi `00 07 64 21 90 39` dan membuat controller unconfigured.
   - `hci0` probe, firmware QCA ter-download, `bluetoothd` bluez 5.88 aktif, controller powered; UUID A2DP Audio Source/Sink aktif.
   - `bluetoothctl scan on` menemukan `Galaxy Fit3 (2E96)`, `OMOWAY260512020600`, dan perangkat lain.
+  - **A2DP end-to-end (`[VERIFIED]`)**: headset `MINISO-CH510` (`41:42:9A:ED:7E:78`, class `0x00240404`, icon `audio-headset`) berhasil `pair`, `trust`, dan `connect`; UUID `Audio Sink` aktif.
+  - PipeWire membuat card `bluez_card.41_42_9A_ED_7E_78` dengan profil aktif `a2dp-sink` (codec **AAC**) dan sink `bluez_output.41_42_9A_ED_7E_78.1` (`s16le 2ch 48000Hz`).
+  - `paplay --device=bluez_output.41_42_9A_ED_7E_78.1 /tmp/tone1k.wav` selesai `play_rc=0`; user mengonfirmasi tone 1 kHz terdengar jelas di headset.
   - Internet HP untuk `zypper` diberikan sementara lewat NAT host (`172.16.42.2` → `wlp3s0`).
 - **Insiden Slot a & Pemulihan (`[VERIFIED]`)**:
   - Setelah beberapa boot Linux, ABL menganggap slot `b` gagal dan berpindah ke slot `a` (Android recovery), sehingga SSH/`fastboot devices` sempat mati.
@@ -3495,5 +3498,5 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   - Penulisan berikutnya dilakukan langsung dari Linux via `dd` ke `/dev/disk/by-partlabel/boot_b`; read-back sha256 cocok. `output/boot.img` final 25.825.280 B sha256 `c89069d78ef149df643c9662bb518195bfe269a4bc13bbcca08e90a1ecf63be0`.
   - Jangan memakai `sudo reboot bootloader` dari Linux; jika ABL kembali ke slot a, gunakan fastboot fisik + `--set-active=b`.
 - **Pending**:
-  - Uji pairing, trust, connect, dan playback A2DP ke speaker/headset Bluetooth nyata; SCO/HFP tidak didukung mainline.
   - Firmware BT stock sebaiknya disimpan ke source/rootfs project agar build berikutnya tidak memakai firmware generik.
+  - HFP/SCO (mikrofon headset) tidak diuji dan tidak didukung mainline; fokus audio output A2DP sudah terverifikasi.

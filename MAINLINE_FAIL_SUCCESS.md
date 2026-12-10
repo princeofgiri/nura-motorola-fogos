@@ -3500,3 +3500,22 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
 - **Pending**:
   - Firmware BT stock sebaiknya disimpan ke source/rootfs project agar build berikutnya tidak memakai firmware generik.
   - HFP/SCO (mikrofon headset) tidak diuji dan tidak didukung mainline; fokus audio output A2DP sudah terverifikasi.
+
+## Log 131 — Firmware BT Stock Tahan Update + Integrasi Build Rootfs [VERIFIED]
+- **Latar Belakang (`[VERIFIED]`)**: Firmware generik di rootfs memakai NVM dengan BD address `39:90:21:64:07:00`; controller/NVM stock adalah `39:90:21:74:07:00`. Firmware generik juga bisa tertimpa update paket `kernel-firmware`.
+- **Perubahan Repo (`[VERIFIED]`)**:
+  - `device/firmware/qca/crbtfw21.tlv` (226.988 B, sha256 `c7c3d29da3bb141e81528f8dad9d283c56262c9e7a272249633d59946474876a`).
+  - `device/firmware/qca/crnv21.bin` (4.837 B, sha256 `4235524dcccfa7b25a55a662c4f2b2b2354c4c72cc5c20ee20d2d5367d914a95`).
+  - `device/firmware/README.md`: asal firmware dari partisi `bluetooth_a`/`bluetooth_b` dan catatan lisensi proprietary.
+  - `scripts/build-rootfs.sh`: menyalin firmware ke `$ROOTFS_DIR/usr/lib/firmware/updates/qca/`, yang dicari kernel sebelum `/usr/lib/firmware/`; sekaligus memasang UCM/WirePlumber saat build.
+  - Commit `8210785` di `opensuse-fogos`.
+- **Verifikasi di HP (`[VERIFIED]`)**:
+  - Firmware stock juga dipasang di `/usr/lib/firmware/updates/qca/` pada HP.
+  - Path aktif kernel adalah `/run/msm-firmware-loader/target` (`/sys/module/firmware_class/parameters/path`), dibuat oleh `fogos-firmware-loader.sh`; `target/qca/crbtfw21.tlv` dan `crnv21.bin` adalah symlink ke `/run/msm-firmware-loader/mnt/bluetooth_b/image/...`.
+  - Dynamic debug `drivers/base/firmware_loader/main.c` saat rebind `hci_uart_qca`:
+    - `Loading firmware from /run/msm-firmware-loader/target/qca/crbtfw21.tlv`
+    - `Loaded FW: qca/crbtfw21.tlv, sha256: c7c3d29d...4876a`
+    - `Loaded FW: qca/crnv21.bin, sha256: 4235524d...14a95`
+  - `btmgmt info` kembali melihat 1 controller; headset `MINISO-CH510` reconnect, sink `bluez_output.41_42_9A_ED_7E_78.1` tersedia, dan `paplay` tone 1 kHz selesai `play_rc=0`.
+- **Kesimpulan (`[VERIFIED]`)**: Instalasi saat ini memakai firmware stock dari partisi `bluetooth_b`; build rootfs berikutnya memakai salinan di `/updates`. Firmware generik tidak lagi menjadi sumber untuk WCN3990.
+- **Catatan**: Script/service `fogos-firmware-loader.sh` yang membuat `/run/msm-firmware-loader/target` masih untracked (bagian fase 1/2) dan perlu di-review/commit terpisah; build rootfs tidak bergantung padanya karena sudah memasang firmware ke `/updates`.

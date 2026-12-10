@@ -3417,3 +3417,50 @@ Dokumen ini mencatat setiap langkah uji coba, temuan teknis, kegagalan, dan kebe
   - `plasmashell` (`PID 3907`) berjalan tunggal di `cgroup=0::/c1` (`seat0` aktif) dengan `WIFI_RC=0` dan `NET_RC=0`, `wpa_supplicant` (`PID 4421`) normal, `wlan0` terhubung (`Galadriel`), modem `qrtr0` siap, audio `pulseaudio` (`PID 3923`, `48000Hz`) sehat, dan zero QML error di `/home/symbiot/.local/state/tinydm.log`.
   - User mengonfirmasi langsung di layar bahwa tanda `4G`/`5G` paket data sudah muncul dan kontrol jaringan bekerja.
   - Catatan UI Plasma Mobile: dropdown `kcm_cellular_network.so` (`libplasmanm_cellular.so`) hanya menyediakan label `4G/3G/2G`, `3G/2G`, `Only 4G/3G/2G`, dan `Any`; mode modem bawaan (`allowed: 2g, 3g, 4g, 5g; preferred: 5g`, `Acquisition order preference: '5gnr, lte, umts, gsm'`) sudah aktif di balik label `Any`.
+
+## Log 128 — Fix Audio 1,28x Lambat di openSUSE (RX MCLK 24,576 MHz + SoundWire 64x2) [VERIFIED]
+- **Gejala**: Playback 30 detik selesai ~38,5 detik (rasio 1,28x) di openSUSE Tumbleweed, Motorola Moto G34 5G (`fogos`), kernel 6.12.16.
+- **Diagnosa (`[VERIFIED]`)**:
+  - Semua laju PCM (44,1k/32k/48k/96k) melambat dengan rasio sama -> pacing ditentukan clock root DSP/codec, bukan laju PCM.
+  - Geometri frame 50x2 pada 19,2 MHz tetap 38,5 detik; register master `0x101c=0x08`.
+  - Clock summary mainline: `LPASS_CLK_ID_RX_CORE_MCLK/NPL_MCLK = 19.200.000`, `lpass-rx-mclk = 9.600.000` (`NPL/2`).
+  - Codec WCD937x mengunci DAC dari MCLK pin: `9.600.000 / 256 = 37,5 kHz` (persis gejala), sedangkan `12.288.000 / 256 = 48 kHz`.
+  - Downstream memakai 12,288 MHz untuk 48k dan 11,2896 MHz untuk 44,1k native; pada 12,288 MHz frame SoundWire = **64x2** (SSP period 48).
+- **Fix (`[VERIFIED]`)**:
+  - RX MCLK/NPL = **24.576.000 Hz** -> `lpass-rx-mclk = 12.288.000 Hz`.
+  - Frame SoundWire RX = **64x2** -> frame rate 96 kHz (48k x 2).
+  - Uji: 30 s -> **30,135 s**; 20 s (44,1k/32k/96k) -> 20,1-20,2 s. Tidak ada error I/O/DSP baru saat playback.
+- **Catatan boot**: Konfigurasi yang sama sempat dianggap "gagal boot" dan jatuh ke fastboot. Setelah `fastboot set_active b`, konfigurasi 24,576 MHz + 64x2 boot normal. Kegagalan sebelumnya disebabkan slot aktif `a` (bukan konfigurasi clock); USB gadget `18d1:d001` juga membuat `fastboot boot` tampak "FAILED (No such device)" padahal image sudah boot (re-enumerasi ke CDC-NCM).
+- **Implementasi permanen (opensuse-fogos)**:
+  - `kernel/patches/0038-asoc-codecs-lpass-rx-macro-dt-mclk-rate.patch`: properti DT `qcom,cdc-mclk-clk-rate`.
+  - `kernel/patches/0039-soundwire-qcom-dt-frame-shape.patch`: properti DT `qcom,swr-frame-rows`/`qcom,swr-frame-cols`.
+  - DTS fogos: rxmacro `qcom,cdc-mclk-clk-rate = <24576000>`; swr1 `qcom,swr-frame-rows = <64>`, `qcom,swr-frame-cols = <2>` (SWR0 TX tetap default agar mikrofon tidak terpengaruh).
+
+## Log 129 — Persiapan Capture Mic Internal (WCD937x/SWR0) + Bluetooth WCN3990 [PENDING FLASH]
+- **Status**: DTS + `boot.img` sudah dibangun dan diverifikasi dengan `dtc`, tetapi **belum di-flash**. Flashing ditunda atas permintaan user (lanjut besok pagi). Slot aktif tetap `b`.
+- **Perubahan DTS** (`/home/princeofgiri/Public/opensuse-fogos/kernel/sm6375-motorola-fogos.dts`):
+  - `sound.audio-routing` ditambah: `"AMIC1","MIC BIAS1"`, `"AMIC2","MIC BIAS2"`, `"AMIC3","MIC BIAS3"`, `"TX SWR_ADC0","ADC1_OUTPUT"`, `"TX SWR_ADC1","ADC2_OUTPUT"` (ADC3 sengaja tidak ditambah karena codec terdeteksi WCD9370, bukan 9375).
+  - DAI link baru `wcd-capture-dai-link` (`link-name="WCD Capture"`), CPU `<&q6afedai TX_CODEC_DMA_TX_3>`, codec `<&wcd937x 1>, <&swr0 0>, <&txmacro 0>`, platform `<&q6routing>`.
+  - SWR0 (`soundwire@a740000`): `qcom,swr-frame-rows=<50>`, `qcom,swr-frame-cols=<2>`; `ports-sinterval-low=<0x03 0x03 0x03>`, `ports-offset1=<0x00 0x01 0x02>`, `ports-lane-control=<0x01 0x00 0x00>` (mengikuti `tx_frame_params_wcd937x` downstream holi: si=3, off1=0/1/2, lane TX1=1).
+  - `&uart1` diaktifkan + node `bluetooth` compatible `qcom,wcn3990-bt`; supply `vddio=&pm6125_l9`, `vddxo=&pm6125_l16`, `vddrf=&pm6125_l2`, `vddch0=&pm6125_l23`, `swctrl-gpios=<&tlmm 69 GPIO_ACTIVE_HIGH>`, `max-speed=<3200000>`.
+- **Referensi yang dikonfirmasi**:
+  - Stock `mixer_paths.xml` path `handset-mic` = `amic1` -> `TX DEC0 MUX=SWR_MIC`, `TX SMIC MUX0=SWR_MIC0`, `TX_AIF1_CAP Mixer DEC0=1`, `ADC1_MIXER Switch=1`; mainline memakai nama `TX SMIC MUX0=ADC0`.
+  - Stock `audio_platform_info.xml`: `AUDIO_DEVICE_IN_BUILTIN_MIC -> TX_CDC_DMA_TX_3`.
+  - Stock regulator BT: L9=vdd-io, L16=vdd-xtal, L2=vdd-core, L23=vdd-pa, swctrl GPIO 69.
+- **Build**: `output/boot.img` (25 MB) dan salinan `/tmp/opencode/boot-mic-bt-2042.img`; DTB staging `output/kernel-staging/boot/dtbs/qcom/sm6375-motorola-fogos.dtb`.
+- **Firmware BT**: `qca/crbtfw21.tlv.zst` dan `qca/crnv21.bin.zst` sudah disalin ke `/usr/lib/firmware/qca/` di HP (paket firmware Bluetooth belum terpasang di rootfs).
+- **Rencana uji setelah flash `boot_b`**:
+  1. Pastikan card probe sukses: `aplay -l`, `amixer -c 0 controls | grep -E 'TX DEC0|TX SMIC|ADC1|WCD Capture'`.
+  2. Capture mic internal:
+     ```
+     amixer -c 0 cset name='TX DEC0 MUX' SWR_MIC
+     amixer -c 0 cset name='TX SMIC MUX0' ADC0
+     amixer -c 0 cset name='TX_AIF1_CAP Mixer DEC0' 1
+     amixer -c 0 cset name='ADC1_MIXER Switch' 1
+     amixer -c 0 cset name='ADC1 Switch' 1
+     arecord -D hw:0,0 -f S16_LE -r 48000 -c 1 -d 10 /tmp/mic.wav
+     ```
+     Hentikan PipeWire dulu seperti prosedur playback. Jika laju/rasio salah, koreksi `ports-sinterval-low` SWR0.
+  3. BT: `bluetoothctl show`, `bluetoothctl scan on`; cek `dmesg | grep -iE 'qca|hci|bluetooth'`. Fokus A2DP (SCO/SLIM_7 tidak didukung mainline).
+- **Rollback**: rebuild DTB dari `git show HEAD:kernel/sm6375-motorola-fogos.dts`, jalankan `scripts/build-bootimg.sh`, lalu flash `boot_b` via fastboot fisik.
+- **Catatan**: perubahan DTS ini belum di-commit karena menunggu verifikasi flash; jangan commit massal file fase 1/2 yang masih unrelated.
